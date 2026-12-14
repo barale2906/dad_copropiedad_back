@@ -13,6 +13,10 @@
 //! - Todo pasa en **una transacción** de la entidad: las cuentas se crean o reconocen con el
 //!   puerto [`RepositorioUsuarios`] (funciones `SECURITY DEFINER`), así nunca queda una cuenta
 //!   sin rol ni un código enviado para un alta que falló.
+//! - **Edición** ([`editar_usuario`]): el teléfono y el documento son de la persona de la
+//!   entidad; el nombre y el correo son de la cuenta, que puede servir en otras entidades o en la
+//!   plataforma ([`Gestor`] decide hasta dónde llega quien edita). El correo de quien ya definió
+//!   su contraseña solo lo cambia la plataforma y se avisa al anterior y al nuevo.
 //! - Carga masiva: el flujo de las importaciones (planilla → vista previa → confirmar), con la
 //!   planilla de [`domain::importacion::usuarios`].
 
@@ -44,12 +48,16 @@ use crate::{
         copropiedades::{Importacion, Persona, ResumenImportacion},
         correo::CorreoSaliente,
         identidad::{Asignacion, AsignacionPlataforma, Cuenta, PropositoCodigo},
-        usuarios::{CuentaResuelta, CuentaSolicitada, FiltroUsuarios, UsuarioEntidad},
+        usuarios::{
+            CambiosCuenta, CuentaEditada, CuentaResuelta, CuentaSolicitada, FiltroUsuarios,
+            UsoExterno, UsuarioEntidad,
+        },
     },
     seguridad::{codigo_numerico, hash_secreto},
 };
 
 pub(crate) const ACCION_CREAR: AccionAuditoria = AccionAuditoria::new("usuarios.usuario.crear");
+pub(crate) const ACCION_EDITAR: AccionAuditoria = AccionAuditoria::new("usuarios.usuario.editar");
 pub(crate) const ACCION_REENVIAR: AccionAuditoria =
     AccionAuditoria::new("usuarios.codigo.reenviar");
 pub(crate) const ACCION_IMPORTAR: AccionAuditoria =
@@ -138,6 +146,29 @@ fn texto_acceso(nombre: &str, donde: &str, rol: &str) -> (&'static str, String) 
     )
 }
 
+/// Aviso al correo que deja de servir para entrar (sin decir cuál es el nuevo).
+fn texto_correo_retirado(nombre: &str) -> (&'static str, String) {
+    (
+        "Cambió el correo de su cuenta de DAD Copropiedad",
+        format!(
+            "Hola, {nombre}.\n\nLa administración de DAD Copropiedad cambió el correo de su \
+             cuenta: con esta dirección ya no puede entrar. Si no lo pidió, avise de inmediato a \
+             quien administra su cuenta."
+        ),
+    )
+}
+
+fn texto_correo_nuevo(nombre: &str) -> (&'static str, String) {
+    (
+        "Este es ahora el correo de su cuenta de DAD Copropiedad",
+        format!(
+            "Hola, {nombre}.\n\nDesde ahora entre a DAD Copropiedad con este correo (o su \
+             usuario) y su contraseña de siempre. Si no esperaba este mensaje, avise a quien \
+             administra su cuenta."
+        ),
+    )
+}
+
 /// Crea un usuario en la entidad con su rol, o le asigna el rol a la cuenta que ya tiene ese
 /// correo. Envía el código para definir la contraseña (cuenta nueva o aún pendiente) o un aviso
 /// del acceso nuevo.
@@ -221,7 +252,15 @@ pub(crate) async fn crear_en<T: TxUsuarios>(
             .await?,
         )
     };
-    let persona_id = vincular_persona(tx, cuenta, &nombre, nuevo).await?;
+    let persona_id = vincular_persona(
+        tx,
+        cuenta,
+        &nombre,
+        &nuevo.correo,
+        nuevo.documento.as_ref(),
+        nuevo.telefono.as_ref(),
+    )
+    .await?;
     if pendiente {
         enviar_codigo_definir(tx, cuenta, &nuevo.correo, &nombre_cuenta, ahora).await?;
     } else if asignacion.is_some() {
@@ -261,12 +300,14 @@ async fn vincular_persona<T: TxUsuarios>(
     tx: &mut T,
     cuenta: CuentaId,
     nombre: &str,
-    nuevo: &NuevoUsuario,
+    correo: &DireccionCorreo,
+    documento: Option<&Documento>,
+    telefono: Option<&Telefono>,
 ) -> AppResult<PersonaId> {
     if let Some(p) = tx.persona_por_cuenta(cuenta).await? {
         return Ok(p.id);
     }
-    if let Some(documento) = &nuevo.documento
+    if let Some(documento) = documento
         && let Some(p) = tx.persona_por_documento(documento).await?
     {
         if p.cuenta_id.is_some() {
@@ -281,10 +322,10 @@ async fn vincular_persona<T: TxUsuarios>(
         PersonaId::nuevo(),
         TipoPersona::Natural,
         nombre.to_owned(),
-        nuevo.documento.clone(),
+        documento.cloned(),
     );
-    persona.correo = Some(nuevo.correo.clone());
-    persona.telefono = nuevo.telefono.clone();
+    persona.correo = Some(correo.clone());
+    persona.telefono = telefono.cloned();
     persona.cuenta_id = Some(cuenta);
     tx.insertar_persona(&persona).await?;
     Ok(persona.id)
@@ -382,6 +423,248 @@ where
         .await?
         .usuarios(filtro, pagina, reloj.ahora())
         .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edición
+// ---------------------------------------------------------------------------------------------
+
+/// Desde dónde se gestiona el usuario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gestor {
+    /// Quien administra la entidad: no toca el nombre ni el correo de una cuenta que también
+    /// sirve en otra entidad, ni el correo de quien ya definió su contraseña.
+    Entidad,
+    /// La plataforma (`plataforma.entidades.usuarios`).
+    Plataforma,
+}
+
+/// Cambios a un usuario de la entidad; `None` = no cambiar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CambiosUsuario {
+    pub nombre: Option<String>,
+    /// Con la contraseña ya definida, solo desde [`Gestor::Plataforma`].
+    pub correo: Option<DireccionCorreo>,
+    pub telefono: Option<Telefono>,
+    pub documento: Option<Documento>,
+}
+
+/// Usuario de la entidad con lo que se puede editar de él.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetalleUsuarioEntidad {
+    pub usuario: UsuarioEntidad,
+    /// De la persona de la entidad.
+    pub telefono: Option<Telefono>,
+    /// De la persona de la entidad.
+    pub documento: Option<Documento>,
+    pub puede_cambiar_nombre: bool,
+    pub puede_cambiar_correo: bool,
+}
+
+/// Qué puede cambiar el actor de la cuenta. Una cuenta de la plataforma solo la cambia su dueño
+/// (el nombre); una compartida entre entidades, su dueño o la plataforma. El correo, con el que
+/// la persona entra, quien administra la entidad solo mientras la contraseña está pendiente; la
+/// plataforma, también después.
+fn editables(
+    ctx: &Contexto,
+    gestor: Gestor,
+    usuario: &UsuarioEntidad,
+    uso: UsoExterno,
+) -> (bool, bool) {
+    let propia = ctx.actor_id == Some(usuario.id);
+    let ajena_permitida =
+        !uso.de_plataforma && (gestor == Gestor::Plataforma || !uso.en_otras_entidades);
+    let activa = usuario.estado == EstadoCuenta::Activa;
+    (
+        activa && (propia || ajena_permitida),
+        activa && (usuario.contrasena_pendiente || gestor == Gestor::Plataforma) && ajena_permitida,
+    )
+}
+
+/// El usuario de la entidad, exigiendo que el actor tenga todos sus permisos (nadie edita a
+/// quien puede más que él).
+async fn usuario_gestionable<T: TxUsuarios>(
+    tx: &mut T,
+    ctx: &Contexto,
+    gestor: Gestor,
+    cuenta: CuentaId,
+    ahora: chrono::DateTime<chrono::Utc>,
+) -> AppResult<DetalleUsuarioEntidad> {
+    let no_existe = || AppError::NoEncontrado("usuario");
+    let usuario = tx.usuario(cuenta, ahora).await?.ok_or_else(no_existe)?;
+    let permisos = tx.permisos_de_cuenta(cuenta, ahora).await?;
+    if let Some(p) = permisos.iter().find(|p| !ctx.permisos.contiene(*p)) {
+        return Err(AppError::SinPermiso(p));
+    }
+    let uso = tx.uso_externo(cuenta, ahora).await?.ok_or_else(no_existe)?;
+    let (puede_cambiar_nombre, puede_cambiar_correo) = editables(ctx, gestor, &usuario, uso);
+    let persona = tx.persona_por_cuenta(cuenta).await?;
+    Ok(DetalleUsuarioEntidad {
+        telefono: persona.as_ref().and_then(|p| p.telefono.clone()),
+        documento: persona.and_then(|p| p.documento),
+        usuario,
+        puede_cambiar_nombre,
+        puede_cambiar_correo,
+    })
+}
+
+/// Un usuario de la entidad con sus datos de contacto y lo que se puede cambiar de él.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `roles.asignar` o si el usuario tiene permisos que el actor no;
+/// [`AppError::NoEncontrado`] si la cuenta no es usuario de la entidad.
+pub async fn consultar_usuario<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    gestor: Gestor,
+    cuenta: CuentaId,
+) -> AppResult<DetalleUsuarioEntidad>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxUsuarios,
+{
+    ctx.exigir(Permiso::RolesAsignar)?;
+    let mut tx = unidad.iniciar(ctx).await?;
+    usuario_gestionable(&mut tx, ctx, gestor, cuenta, reloj.ahora()).await
+}
+
+/// Edita un usuario de la entidad. Al cambiar el correo los códigos enviados al anterior dejan de
+/// servir; con la contraseña pendiente se envía uno nuevo y, si ya la definió (solo la
+/// plataforma), conserva la contraseña y se avisa al correo anterior y al nuevo.
+///
+/// # Errors
+///
+/// - [`AppError::SinPermiso`] sin `roles.asignar` o si el usuario tiene permisos que el actor no.
+/// - [`AppError::NoEncontrado`] si la cuenta no es usuario de la entidad.
+/// - [`AppError::Validacion`] si el nombre no es válido, o la entidad cambia el correo de quien
+///   ya definió su contraseña.
+/// - [`AppError::Conflicto`] si la cuenta no se puede cambiar desde aquí (compartida o de la
+///   plataforma), el correo es de otra cuenta o el documento es de otra persona.
+pub async fn editar_usuario<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    gestor: Gestor,
+    cuenta: CuentaId,
+    cambios: CambiosUsuario,
+) -> AppResult<DetalleUsuarioEntidad>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxUsuarios,
+{
+    ctx.exigir(Permiso::RolesAsignar)?;
+    let ahora = reloj.ahora();
+    let mut tx = unidad.iniciar(ctx).await?;
+    let actual = usuario_gestionable(&mut tx, ctx, gestor, cuenta, ahora).await?;
+
+    // Lo que no cambia no exige poder cambiarlo: el formulario envía todos sus campos.
+    let nombre = cambios
+        .nombre
+        .as_deref()
+        .map(nombre_valido)
+        .transpose()?
+        .filter(|n| *n != actual.usuario.nombre_mostrar);
+    let correo = cambios
+        .correo
+        .filter(|c| actual.usuario.correo.as_ref() != Some(c));
+    let telefono = cambios
+        .telefono
+        .filter(|t| actual.telefono.as_ref() != Some(t));
+    let documento = cambios
+        .documento
+        .filter(|d| actual.documento.as_ref() != Some(d));
+    if nombre.is_none() && correo.is_none() && telefono.is_none() && documento.is_none() {
+        return Ok(actual);
+    }
+    if correo.is_some() && !actual.usuario.contrasena_pendiente && gestor == Gestor::Entidad {
+        return Err(AppError::Validacion(
+            "la persona ya definió su contraseña: su correo solo lo puede cambiar la plataforma"
+                .into(),
+        ));
+    }
+    if (nombre.is_some() && !actual.puede_cambiar_nombre)
+        || (correo.is_some() && !actual.puede_cambiar_correo)
+    {
+        return Err(AppError::Conflicto(
+            "el nombre y el correo son de la cuenta, que también se usa fuera de esta entidad: \
+             solo puede cambiar el teléfono y el documento"
+                .into(),
+        ));
+    }
+
+    let cambia_cuenta = nombre.is_some() || correo.is_some();
+    if cambia_cuenta {
+        let de_cuenta = CambiosCuenta {
+            nombre_mostrar: nombre.clone(),
+            correo: correo.clone(),
+            correo_con_contrasena: gestor == Gestor::Plataforma,
+        };
+        match tx.editar_cuenta(cuenta, &de_cuenta, ahora).await? {
+            CuentaEditada::Editada => {}
+            CuentaEditada::CorreoOcupado => {
+                return Err(AppError::Conflicto(
+                    "ese correo ya es de otra cuenta".into(),
+                ));
+            }
+            CuentaEditada::NoAplica => {
+                return Err(AppError::Conflicto(
+                    "la cuenta cambió mientras la editaba; vuelva a abrirla".into(),
+                ));
+            }
+        }
+    }
+
+    // La persona de la entidad acompaña a la cuenta; si no tenía, se crea o se vincula.
+    let correo_anterior = actual.usuario.correo.clone();
+    if let Some(correo_actual) = correo.as_ref().or(correo_anterior.as_ref()) {
+        vincular_persona(
+            &mut tx,
+            cuenta,
+            nombre.as_deref().unwrap_or(&actual.usuario.nombre_mostrar),
+            correo_actual,
+            documento.as_ref(),
+            telefono.as_ref(),
+        )
+        .await?;
+    }
+    if let Some(mut persona) = tx.persona_por_cuenta(cuenta).await? {
+        if let Some(n) = &nombre {
+            persona.nombre = n.clone();
+        }
+        if correo.is_some() && (persona.correo.is_none() || persona.correo == correo_anterior) {
+            persona.correo = correo.clone();
+        }
+        persona.telefono = telefono.or(persona.telefono);
+        persona.documento = documento.or(persona.documento);
+        tx.actualizar_persona(&persona).await?;
+    }
+
+    if let Some(nuevo) = &correo {
+        let nombre = nombre.as_deref().unwrap_or(&actual.usuario.nombre_mostrar);
+        if actual.usuario.contrasena_pendiente {
+            enviar_codigo_definir(&mut tx, cuenta, nuevo, nombre, ahora).await?;
+        } else {
+            if let Some(anterior) = &correo_anterior {
+                tx.encolar(correo_saliente(anterior, texto_correo_retirado(nombre)))
+                    .await?;
+            }
+            tx.encolar(correo_saliente(nuevo, texto_correo_nuevo(nombre)))
+                .await?;
+        }
+    }
+    // Los datos no se auditan: solo que cambiaron.
+    let detalle = DetalleAuditoria::vacio()
+        .con("cuenta_id", cuenta.to_string())?
+        .con("cambio_de_acceso", correo.is_some())?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_EDITAR, "cuenta", cuenta.as_uuid()).con_detalle(detalle),
+    )
+    .await?;
+    let editado = usuario_gestionable(&mut tx, ctx, gestor, cuenta, ahora).await?;
+    tx.confirmar().await?;
+    Ok(editado)
 }
 
 // ---------------------------------------------------------------------------------------------

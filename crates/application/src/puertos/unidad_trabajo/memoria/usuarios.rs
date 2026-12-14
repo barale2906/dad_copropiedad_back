@@ -10,7 +10,8 @@ use crate::{
     puertos::{
         copropiedades::Persona,
         usuarios::{
-            CuentaResuelta, CuentaSolicitada, FiltroUsuarios, RepositorioUsuarios, UsuarioEntidad,
+            CambiosCuenta, CuentaEditada, CuentaResuelta, CuentaSolicitada, FiltroUsuarios,
+            RepositorioUsuarios, UsoExterno, UsuarioEntidad,
         },
     },
 };
@@ -24,6 +25,10 @@ pub struct CuentaMemoria {
     pub correo: DireccionCorreo,
     pub estado: EstadoCuenta,
     pub pendiente: bool,
+    /// Tiene roles en otra entidad o es de una organización.
+    pub en_otras_entidades: bool,
+    /// Tiene un rol de plataforma.
+    pub de_plataforma: bool,
 }
 
 impl CuentaMemoria {
@@ -36,6 +41,8 @@ impl CuentaMemoria {
             correo: DireccionCorreo::new(correo).expect("correo de prueba válido"),
             estado: EstadoCuenta::Activa,
             pendiente: false,
+            en_otras_entidades: false,
+            de_plataforma: false,
         }
     }
 }
@@ -112,6 +119,8 @@ impl RepositorioUsuarios for TransaccionEnMemoria {
             correo: s.correo.clone(),
             estado: EstadoCuenta::Activa,
             pendiente: true,
+            en_otras_entidades: false,
+            de_plataforma: false,
         });
         Ok(CuentaResuelta::Creada(s.id))
     }
@@ -179,6 +188,60 @@ impl RepositorioUsuarios for TransaccionEnMemoria {
             .iter()
             .find(|c| c.id == cuenta)
             .and_then(|c| self.como_usuario(c, ahora)))
+    }
+
+    async fn uso_externo(
+        &mut self,
+        cuenta: CuentaId,
+        _ahora: DateTime<Utc>,
+    ) -> AppResult<Option<UsoExterno>> {
+        let con_rol = self.asignaciones_tenant().any(|a| a.cuenta_id == cuenta);
+        Ok(self
+            .datos
+            .usuarios
+            .cuentas
+            .iter()
+            .find(|c| c.id == cuenta && con_rol)
+            .map(|c| UsoExterno {
+                en_otras_entidades: c.en_otras_entidades,
+                de_plataforma: c.de_plataforma,
+            }))
+    }
+
+    async fn editar_cuenta(
+        &mut self,
+        cuenta: CuentaId,
+        cambios: &CambiosCuenta,
+        _ahora: DateTime<Utc>,
+    ) -> AppResult<CuentaEditada> {
+        let con_rol = self.asignaciones_tenant().any(|a| a.cuenta_id == cuenta);
+        let cuentas = &mut self.datos.usuarios.cuentas;
+        let ocupado = cambios
+            .correo
+            .as_ref()
+            .is_some_and(|nuevo| cuentas.iter().any(|c| c.id != cuenta && c.correo == *nuevo));
+        let Some(c) = cuentas
+            .iter_mut()
+            .find(|c| c.id == cuenta && con_rol && c.estado == EstadoCuenta::Activa)
+        else {
+            return Ok(CuentaEditada::NoAplica);
+        };
+        if let Some(correo) = &cambios.correo
+            && *correo != c.correo
+        {
+            if !(c.pendiente || cambios.correo_con_contrasena) || c.de_plataforma {
+                return Ok(CuentaEditada::NoAplica);
+            }
+            if ocupado {
+                return Ok(CuentaEditada::CorreoOcupado);
+            }
+            c.correo = correo.clone();
+            self.datos.usuarios.codigos.retain(|k| k.cuenta != cuenta);
+        }
+        if let Some(nombre) = &cambios.nombre_mostrar {
+            c.nombre_mostrar = nombre.clone();
+        }
+        Ok(CuentaEditada::Editada)
     }
 
     async fn persona_por_cuenta(&mut self, cuenta: CuentaId) -> AppResult<Option<Persona>> {

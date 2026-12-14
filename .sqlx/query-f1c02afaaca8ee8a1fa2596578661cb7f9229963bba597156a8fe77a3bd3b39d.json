@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT en_otras_entidades AS \"en_otras_entidades!\", de_plataforma AS \"de_plataforma!\"\n               FROM uso_externo_de_cuenta($1, $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "en_otras_entidades!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "de_plataforma!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "f1c02afaaca8ee8a1fa2596578661cb7f9229963bba597156a8fe77a3bd3b39d"
+}

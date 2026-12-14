@@ -4,7 +4,7 @@
 > Ante cualquier diferencia manda el contrato. Las convenciones (sesión, errores,
 > paginación, archivos…) están en [guia-frontend.md](guia-frontend.md).
 
-699 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
+703 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
 operación según su respuesta 403; en cursiva, la regla cuando no es un permiso (ser el
 titular, la papeleta, el enlace firmado…); vacío = basta la sesión o la credencial.
 **Errores propios**: además de 401 y 404, que imponen la sesión y la entidad. 🔓 = sin
@@ -16,7 +16,7 @@ sesión de persona.
 - [archivos](#archivos) (4): Archivos y adjuntos: descarga con enlaces firmados de vida corta
 - [autenticacion](#autenticacion) (7): Registro, inicio y cierre de sesión
 - [cuenta](#cuenta) (15): La cuenta autenticada
-- [roles](#roles) (14): Roles, permisos y asignaciones
+- [roles](#roles) (16): Roles, permisos y asignaciones
 - [organizaciones](#organizaciones) (9): Organizaciones compartidas y contratos de servicio
 - [copropiedad](#copropiedad) (7): Ficha de la copropiedad: datos legales, cargos vigentes, advertencias y puntos de atención
 - [bienes_privados](#bienes-privados) (16): Agrupaciones, bienes privados, anexos, usos exclusivos y titulares
@@ -34,7 +34,7 @@ sesión de persona.
 - [proteccion_datos](#proteccion-datos) (13): Protección de datos personales (Ley 1581 de 2012): política de tratamiento versionada, autorizaciones por finalidad, consultas y reclamos del titular con plazos en días hábiles y prórroga, «mis datos»
 - [auditoria](#auditoria) (1): Consulta de la auditoría de la copropiedad (solo lectura; nunca trae datos personales)
 - [publicidad](#publicidad) (40): Publicidad de la plataforma (plan 08): portal del anunciante en `/anunciantes`, moderación, tarifas, política y liquidación en `/plataforma/publicidad`, y en la copropiedad las piezas, eventos, cupones y reportes solo para residentes que autorizaron la publicidad. Las copropiedades no venden ni configuran pauta
-- [plataforma](#plataforma) (76): Operación de la plataforma (exige segundo factor)
+- [plataforma](#plataforma) (78): Operación de la plataforma (exige segundo factor)
 - [contabilidad](#contabilidad) (51): Contabilidad de cualquier entidad: configuración, plan de cuentas (PUC), terceros, periodos, comprobantes de partida doble, reglas, plantillas, reportes y estados financieros (`/entidades/{entidad_id}/contabilidad`)
 - [tesoreria](#tesoreria) (42): Tesorería de cualquier entidad: cuentas de tesorería, recibos de caja, egresos con autorización de otra cuenta, facturas de proveedores con retenciones, facturas de venta y cartera, extractos y conciliación bancaria (`/entidades/{entidad_id}/contabilidad/...`). Cada documento se contabiliza con la regla de su evento; anular es revertir
 - [cartera](#cartera) (63): Cartera de la propiedad horizontal (módulo `contabilidad_ph`, `/copropiedades/{copropiedad_id}/cartera/...`): conceptos de cobro, políticas de cartera, módulos de contribución, presupuesto y su ejecución, cuotas extraordinarias, liquidación de expensas con cuentas de cobro, recaudo por bien con imputación y pronto pago, notas crédito, cartera inicial, estado de cuenta y cuadre contra el mayor
@@ -116,6 +116,8 @@ Roles, permisos y asignaciones
 | GET | `/entidades/{entidad_id}/usuarios` | Usuarios de la entidad con sus roles y si la contraseña está pendiente. | `roles.ver` |  | 200 `PaginaRespuesta_UsuarioRespuesta` | 403 |
 | POST | `/entidades/{entidad_id}/usuarios` | Crea un usuario de la entidad con su rol (o asigna el rol a la cuenta que ya tiene ese correo) y le envía el código para definir su contraseña (o un aviso del acceso nuevo). | `roles.asignar` | `NuevoUsuarioPeticion` | 201 `UsuarioCreadoRespuesta` | 403, 409, 422 |
 | POST | `/entidades/{entidad_id}/usuarios/{cuenta_id}/codigo-contrasena` | Reenvía el código para definir la contraseña a un usuario que aún no la define. | `roles.asignar` |  | 204  | 403, 422 |
+| GET | `/entidades/{entidad_id}/usuarios/{cuenta_id}` | Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él. | `roles.asignar` |  | 200 `UsuarioDetalleRespuesta` | 403 |
+| PATCH | `/entidades/{entidad_id}/usuarios/{cuenta_id}` | Edita un usuario: teléfono y documento; nombre si la cuenta es solo de esta entidad (o es la propia); correo solo mientras no haya definido su contraseña (se le envía un código nuevo). | `roles.asignar` | `CambiosUsuarioPeticion` | 200 `UsuarioDetalleRespuesta` | 403, 409, 422 |
 | GET | `/entidades/{entidad_id}/usuarios/importaciones/plantilla` | Plantilla CSV de usuarios con ejemplos. | _No exige permisos: basta un rol en la entidad_ |  | 200 `text/csv` | 403 |
 | POST | `/entidades/{entidad_id}/usuarios/importaciones/{importacion_id}/confirmar` | Crea los usuarios de una importación validada en una sola transacción (si una fila choca con otra cuenta, no se crea ninguno y el mensaje dice la fila). | `importaciones.ejecutar` `roles.asignar` |  | 200 `ImportacionRespuesta` | 403, 409 |
 
@@ -601,6 +603,8 @@ Operación de la plataforma (exige segundo factor)
 | GET | `/plataforma/entidades/{entidad_id}/usuarios` | Usuarios de la entidad con sus roles. | `plataforma.entidades.usuarios` |  | 200 `PaginaRespuesta_UsuarioRespuesta` | 403 |
 | POST | `/plataforma/entidades/{entidad_id}/usuarios` | Crea un usuario en la entidad con su rol (o asigna el rol a la cuenta de ese correo). | `plataforma.entidades.usuarios` | `NuevoUsuarioPeticion` | 201 `UsuarioCreadoRespuesta` | 403, 409, 422 |
 | POST | `/plataforma/entidades/{entidad_id}/usuarios/{cuenta_id}/codigo-contrasena` | Reenvía el código para definir la contraseña a un usuario de la entidad. | `plataforma.entidades.usuarios` |  | 204  | 403, 422 |
+| GET | `/plataforma/entidades/{entidad_id}/usuarios/{cuenta_id}` | Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él. | `plataforma.entidades.usuarios` |  | 200 `UsuarioDetalleRespuesta` | 403 |
+| PATCH | `/plataforma/entidades/{entidad_id}/usuarios/{cuenta_id}` | Edita un usuario de la entidad. La plataforma sí cambia el nombre y el correo de una cuenta que sirve en varias entidades, y el correo aunque ya haya definido su contraseña (la conserva y se avisa al correo anterior y al nuevo); nunca los de una cuenta de la plataforma. | `plataforma.entidades.usuarios` | `CambiosUsuarioPeticion` | 200 `UsuarioDetalleRespuesta` | 403, 409, 422 |
 | GET | `/plataforma/reclamaciones` | Reclamaciones de organizaciones pendientes de revisión. | `plataforma.organizaciones.revisar` |  | 200 `[ReclamacionRespuesta]` | 403 |
 | POST | `/plataforma/reclamaciones/{reclamacion_id}/resolver` | Aprueba (la cuenta queda como dueña de la ficha) o rechaza una reclamación. | `plataforma.organizaciones.revisar` | `ResolucionPeticion` | 204  | 403, 409 |
 | GET | `/plataforma/whatsapp/lineas` | Líneas de la plataforma (cualquiera atiende cualquier copropiedad). | `plataforma.whatsapp.gestionar` |  | 200 `[LineaRespuesta]` | 403 |

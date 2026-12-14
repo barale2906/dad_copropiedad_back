@@ -295,3 +295,235 @@ async fn lista_solo_las_cuentas_con_roles_en_la_entidad() {
     assert_eq!(pagina.datos[0].roles, vec!["contador".to_owned()]);
     assert!(pagina.datos[0].contrasena_pendiente);
 }
+
+// -----------------------------------------------------------------------------------------
+// Edición
+// -----------------------------------------------------------------------------------------
+
+/// Una entidad con «Ana» (contadora, contraseña pendiente) ya creada.
+async fn con_contadora() -> (UnidadEnMemoria, Contexto, CuentaId) {
+    let unidad = UnidadEnMemoria::default();
+    let ctx = admin(TenantId::nuevo());
+    let contador = rol(&unidad, &ctx, "contador").await;
+    let creado = crear_usuario(&unidad, &RelojFijo, &ctx, nuevo("ana@correo.co", contador))
+        .await
+        .expect("crea");
+    (unidad, ctx, creado.cuenta_id)
+}
+
+async fn editar(
+    unidad: &UnidadEnMemoria,
+    ctx: &Contexto,
+    gestor: Gestor,
+    cuenta: CuentaId,
+    cambios: CambiosUsuario,
+) -> AppResult<DetalleUsuarioEntidad> {
+    editar_usuario(unidad, &RelojFijo, ctx, gestor, cuenta, cambios).await
+}
+
+fn nombre(n: &str) -> CambiosUsuario {
+    CambiosUsuario {
+        nombre: Some(n.into()),
+        ..CambiosUsuario::default()
+    }
+}
+
+fn marcar(unidad: &UnidadEnMemoria, cuenta: CuentaId, cambio: impl FnOnce(&mut CuentaMemoria)) {
+    unidad.con_datos(|d| {
+        let c = d.usuarios.cuentas.iter_mut().find(|c| c.id == cuenta);
+        cambio(c.expect("cuenta"));
+    });
+}
+
+#[tokio::test]
+async fn edita_nombre_telefono_y_documento_en_la_cuenta_y_la_persona() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    let cambios = CambiosUsuario {
+        nombre: Some("Ana María Pérez".into()),
+        telefono: Some(Telefono::new("573001234567").expect("teléfono")),
+        documento: Some(Documento::new("52123456").expect("documento")),
+        correo: None,
+    };
+
+    let editada = editar(&unidad, &ctx, Gestor::Entidad, ana, cambios)
+        .await
+        .expect("edita");
+
+    assert_eq!(editada.usuario.nombre_mostrar, "Ana María Pérez");
+    assert_eq!(
+        editada.telefono.map(|t| t.as_str().to_owned()),
+        Some("573001234567".into())
+    );
+    assert_eq!(
+        editada.documento.map(|d| d.as_str().to_owned()),
+        Some("52123456".into())
+    );
+    let datos = unidad.datos();
+    assert_eq!(datos.personas.len(), 1);
+    assert_eq!(datos.personas[0].nombre, "Ana María Pérez");
+    assert_eq!(datos.usuarios.codigos.len(), 1, "no se envía otro código");
+    assert!(
+        unidad
+            .confirmados()
+            .iter()
+            .any(|(_, e)| e.accion == ACCION_EDITAR)
+    );
+}
+
+#[tokio::test]
+async fn corregir_el_correo_pendiente_anula_el_codigo_anterior_y_envia_otro() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    let anterior = unidad.datos().usuarios.codigos[0].hash.clone();
+    let cambios = CambiosUsuario {
+        correo: Some(correo("ana.perez@correo.co")),
+        ..CambiosUsuario::default()
+    };
+
+    let editada = editar(&unidad, &ctx, Gestor::Entidad, ana, cambios)
+        .await
+        .expect("edita");
+
+    assert_eq!(editada.usuario.correo, Some(correo("ana.perez@correo.co")));
+    let datos = unidad.datos();
+    assert_eq!(datos.usuarios.codigos.len(), 1);
+    assert_ne!(datos.usuarios.codigos[0].hash, anterior);
+    assert_eq!(
+        datos.personas[0].correo,
+        Some(correo("ana.perez@correo.co"))
+    );
+    assert_eq!(asuntos(&unidad).len(), 2);
+}
+
+#[tokio::test]
+async fn la_entidad_no_cambia_el_correo_de_quien_ya_definio_su_contrasena() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    marcar(&unidad, ana, |c| c.pendiente = false);
+    let cambios = CambiosUsuario {
+        correo: Some(correo("otro@correo.co")),
+        ..CambiosUsuario::default()
+    };
+
+    let resultado = editar(&unidad, &ctx, Gestor::Entidad, ana, cambios).await;
+
+    assert!(matches!(resultado, Err(AppError::Validacion(_))));
+}
+
+#[tokio::test]
+async fn la_plataforma_cambia_el_correo_de_una_cuenta_activa_y_avisa_a_los_dos() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    marcar(&unidad, ana, |c| c.pendiente = false);
+    let cambios = CambiosUsuario {
+        correo: Some(correo("nueva@correo.co")),
+        ..CambiosUsuario::default()
+    };
+
+    let editada = editar(&unidad, &ctx, Gestor::Plataforma, ana, cambios)
+        .await
+        .expect("edita");
+
+    assert_eq!(editada.usuario.correo, Some(correo("nueva@correo.co")));
+    assert!(editada.puede_cambiar_correo);
+    assert!(
+        unidad.datos().usuarios.codigos.is_empty(),
+        "conserva su contraseña"
+    );
+    assert_eq!(
+        asuntos(&unidad)[1..],
+        [
+            "Cambió el correo de su cuenta de DAD Copropiedad",
+            "Este es ahora el correo de su cuenta de DAD Copropiedad",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn no_cambia_al_correo_de_otra_cuenta() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    con_cuenta(&unidad, CuentaMemoria::activa("Luis", "luis@correo.co"));
+    let cambios = CambiosUsuario {
+        correo: Some(correo("luis@correo.co")),
+        ..CambiosUsuario::default()
+    };
+
+    let resultado = editar(&unidad, &ctx, Gestor::Entidad, ana, cambios).await;
+
+    assert!(matches!(resultado, Err(AppError::Conflicto(_))));
+}
+
+#[tokio::test]
+async fn el_nombre_de_una_cuenta_compartida_solo_lo_cambia_la_plataforma() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    marcar(&unidad, ana, |c| c.en_otras_entidades = true);
+
+    let desde_la_entidad = editar(&unidad, &ctx, Gestor::Entidad, ana, nombre("Otra")).await;
+    let telefono = CambiosUsuario {
+        // El formulario envía también el nombre sin cambios: no estorba.
+        nombre: Some("Ana Pérez".into()),
+        telefono: Some(Telefono::new("573001234567").expect("teléfono")),
+        ..CambiosUsuario::default()
+    };
+    let contacto = editar(&unidad, &ctx, Gestor::Entidad, ana, telefono)
+        .await
+        .expect("teléfono");
+    let desde_la_plataforma = editar(&unidad, &ctx, Gestor::Plataforma, ana, nombre("Otra"))
+        .await
+        .expect("plataforma");
+
+    assert!(matches!(desde_la_entidad, Err(AppError::Conflicto(_))));
+    assert!(!contacto.puede_cambiar_nombre);
+    assert!(!contacto.puede_cambiar_correo);
+    assert_eq!(desde_la_plataforma.usuario.nombre_mostrar, "Otra");
+}
+
+#[tokio::test]
+async fn una_cuenta_de_la_plataforma_solo_la_renombra_su_dueno() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    marcar(&unidad, ana, |c| c.de_plataforma = true);
+
+    let ctx_ajeno = ctx.clone();
+    let ajeno = editar(&unidad, &ctx, Gestor::Plataforma, ana, nombre("Otra")).await;
+    let propio = Contexto {
+        actor_id: Some(ana),
+        ..ctx
+    };
+    let ella = editar(&unidad, &propio, Gestor::Entidad, ana, nombre("Otra"))
+        .await
+        .expect("propio");
+
+    assert!(matches!(ajeno, Err(AppError::Conflicto(_))));
+    marcar(&unidad, ana, |c| c.pendiente = false);
+    let correo_ajeno = CambiosUsuario {
+        correo: Some(correo("robo@correo.co")),
+        ..CambiosUsuario::default()
+    };
+    let robo = editar(&unidad, &ctx_ajeno, Gestor::Plataforma, ana, correo_ajeno).await;
+    assert!(matches!(robo, Err(AppError::Conflicto(_))));
+    assert_eq!(ella.usuario.nombre_mostrar, "Otra");
+    assert!(!ella.puede_cambiar_correo);
+}
+
+#[tokio::test]
+async fn nadie_edita_a_quien_tiene_permisos_que_el_no() {
+    let (unidad, ctx, ana) = con_contadora().await;
+    let limitado = Contexto::de_cuenta(
+        ctx.tenant_id,
+        CuentaId::nuevo(),
+        [Permiso::RolesAsignar].into_iter().collect(),
+    );
+
+    let resultado = editar(&unidad, &limitado, Gestor::Entidad, ana, nombre("Otra")).await;
+
+    assert!(matches!(resultado, Err(AppError::SinPermiso(_))));
+}
+
+#[tokio::test]
+async fn solo_edita_usuarios_de_la_entidad() {
+    let (unidad, ctx, _) = con_contadora().await;
+    let ajena = CuentaMemoria::activa("Nadie", "nadie@correo.co");
+    let id = ajena.id;
+    con_cuenta(&unidad, ajena);
+
+    let resultado = editar(&unidad, &ctx, Gestor::Plataforma, id, nombre("Otra")).await;
+
+    assert!(matches!(resultado, Err(AppError::NoEncontrado(_))));
+}
