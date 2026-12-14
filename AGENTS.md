@@ -298,6 +298,7 @@ Una tarea está terminada solo si:
 - [ ] Variables nuevas en `.env.example`; dependencias nuevas pasan `make deny`.
 - [ ] Ninguna invariante de §9 se debilitó.
 - [ ] `AGENTS.md`/`README.md` actualizados si cambió tecnología, comandos, arquitectura o convenciones.
+- [ ] `docs/guia-pruebas-y-despliegue.md` actualizada si cambió cómo se levanta, se entra o se despliega (comandos de `Makefile`, variables de entorno, puertos, compose, `Dockerfile`, CI, migraciones, primer acceso, módulos o alta de una copropiedad); el detalle de operación, en `docs/despliegue.md`.
 - [ ] El CI (`.github/workflows/ci.yml`) está en verde.
 
 ## 12. Comandos
@@ -306,7 +307,7 @@ Una tarea está terminada solo si:
 | Ver todos los comandos | `make` | — |
 | Primer arranque | `make herramientas` · `make setup` | `cp .env.example .env && docker compose up -d --wait && sqlx migrate run` |
 | Contenedores | `make up` · `make down` · `make reiniciar-bd` | `docker compose …` |
-| Ejecutar | `make api` · `make gateway` · `make dev` | `cargo api` · `cargo gateway` · `cargo puente` (puente de acceso; `PUENTE_*`) · `bacon` |
+| Ejecutar | `make iniciar` (contenedores, migraciones, API y gateway en una terminal) · `make api` · `make gateway` · `make dev` | `cargo api` · `cargo gateway` · `cargo puente` (puente de acceso; `PUENTE_*`) · `bacon` |
 | Primer superusuario | `make superusuario USUARIO=admin CORREO=a@b.co` | `DAD_ADMIN_CONTRASENA=… cargo run --bin dad_admin -- crear-superusuario --usuario admin` |
 | Migrar en producción | `docker compose -f docker-compose.prod.yml run --rm migracion` | `dad_admin migrar` (dueño en `DATABASE_URL`) |
 | Prueba de carga | — | `docker build --target carga -t dad_carga .` · `dad_carga sembrar …` / `dad_carga ejecutar …` (`docs/despliegue.md` §9) |

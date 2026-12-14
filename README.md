@@ -12,12 +12,15 @@ El backend es un monolito modular con arquitectura hexagonal, hecho con Rust, Ax
 - Docker + Docker Compose
 - `sqlx-cli`, `cargo-nextest`, `bacon` (opcionales: `cargo-deny`, `cargo-audit`, `cargo-llvm-cov`)
 
+> **¿Va a probarlo por primera vez?** Siga [`docs/guia-pruebas-y-despliegue.md`](docs/guia-pruebas-y-despliegue.md):
+> cómo levantarlo en local, crear el primer usuario y entrar, y cómo desplegarlo en un VPS Ubuntu.
+
 ## Arranque rápido
 Con Make (`make` lista todos los comandos):
 ```bash
 make herramientas   # una vez: sqlx-cli, nextest, bacon, deny, audit, llvm-cov
 make setup          # .env + contenedores + migraciones
-make api            # API en :8080   ·   make gateway → :8081
+make iniciar        # contenedores + migraciones + API (:8080) y gateway (:8081) en una terminal
 make verificar      # fmt + clippy + pruebas, antes de terminar una tarea
 ```
 
