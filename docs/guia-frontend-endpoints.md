@@ -4,7 +4,7 @@
 > Ante cualquier diferencia manda el contrato. Las convenciones (sesión, errores,
 > paginación, archivos…) están en [guia-frontend.md](guia-frontend.md).
 
-703 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
+706 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
 operación según su respuesta 403; en cursiva, la regla cuando no es un permiso (ser el
 titular, la papeleta, el enlace firmado…); vacío = basta la sesión o la credencial.
 **Errores propios**: además de 401 y 404, que imponen la sesión y la entidad. 🔓 = sin
@@ -28,7 +28,7 @@ sesión de persona.
 - [comunicados](#comunicados) (10): Comunicados de la administración: audiencia (toda la PH, propietarios, residentes, torres, bienes o roles), finalidad (Ley 1581), envío inmediato o programado por push, correo y WhatsApp (solo los importantes y a quien no tiene la app), cartelera con lectura y «Enterado» (módulo `gestion_administrativa`)
 - [directorio](#directorio) (23): Directorio de comercios y servicios que alcanzan a la copropiedad (por cercanía, municipio o todo el país), con reseñas anónimas de residentes y propietarios; y, en `/plataforma/publicidad`, el catálogo de categorías, los anunciantes, sus fichas y la moderación (plan 08)
 - [mantenimiento](#mantenimiento) (22): Inventario de activos con hoja de vida, planes preventivos, órdenes de trabajo y obligaciones periódicas (módulo `gestion_administrativa`)
-- [importaciones](#importaciones) (4): Importación masiva desde CSV/XLSX con vista previa
+- [importaciones](#importaciones) (7): Importación masiva desde CSV/XLSX con vista previa
 - [asambleas](#asambleas) (52): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
 - [acceso](#acceso) (52): Control de acceso (plan 05): visitas con aviso al primer respondiente y escalamiento (2 min a todos los residentes, 5 min llamada), pre-autorizaciones con QR firmado, correspondencia con avisos cada 24 h y entrega con firma o foto, minuta, bitácora, credenciales, autorizaciones, biometría con consentimiento y la API de los puentes (`/api/v1/puentes`)
 - [proteccion_datos](#proteccion-datos) (13): Protección de datos personales (Ley 1581 de 2012): política de tratamiento versionada, autorizaciones por finalidad, consultas y reclamos del titular con plazos en días hábiles y prórroga, «mis datos»
@@ -376,6 +376,9 @@ Importación masiva desde CSV/XLSX con vista previa
 | GET | `/copropiedades/{copropiedad_id}/importaciones/bienes-privados/plantilla` | Plantilla CSV de bienes privados con ejemplos (copropietarios en filas seguidas). | _No exige permisos: basta un rol en la copropiedad_ |  | 200 `text/csv` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}` | Una importación con sus errores y su resumen. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403 |
 | POST | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/confirmar` | Aplica una importación validada en una sola transacción: agrupaciones, bienes privados, propietarios (con su rol si tienen cuenta) y un cuadro **borrador** con los coeficientes. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403, 409 |
+| GET | `/copropiedades/{copropiedad_id}/importaciones` | Las cargas de bienes privados, de la más reciente a la más antigua. | `importaciones.ejecutar` |  | 200 `PaginaRespuesta_ImportacionRespuesta` | 403 |
+| GET | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/reversion` | Qué borraría revertir la importación y qué lo impide. No cambia nada. | `importaciones.ejecutar` |  | 200 `RevisionReversionRespuesta` | 403 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/reversion` | Revierte una importación aplicada: borra, todo o nada, los bienes, personas, titulares, agrupaciones y el cuadro borrador que creó. | `importaciones.ejecutar` | `ReversionImportacionPeticion` | 200 `ImportacionRespuesta` | 403, 409, 422 |
 
 ## asambleas
 

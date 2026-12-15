@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT concepto AS \"concepto!\", sum(cantidad)::bigint AS \"cantidad!\"\n               FROM importacion_dependencias($1) GROUP BY concepto ORDER BY concepto",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "concepto!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "cantidad!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "fa39a15401205459476620e0f4c2af83620212999ae2cb9536c786c103c51e2b"
+}

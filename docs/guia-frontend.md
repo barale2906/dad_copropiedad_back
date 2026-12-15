@@ -538,7 +538,13 @@ correspondencia (un residente solo ve las de su bien).
    `GET …/importaciones/bienes-privados/plantilla` → `POST …/importaciones/bienes-privados`
    (archivo crudo; devuelve la **vista previa** con errores por fila, sin aplicar nada) →
    `POST …/importaciones/{id}/confirmar`. Muestre los errores en una tabla por fila y columna
-   (el mensaje no repite el valor de la celda).
+   (el mensaje no repite el valor de la celda). La vista previa trae el `coeficiente` de cada
+   bien: muestre la suma antes de confirmar.
+   - **Deshacer una carga** (ADR 0026): `GET …/importaciones` (las más recientes primero) →
+     `GET …/importaciones/{id}/reversion` (cuántos registros se borrarían, `editados`,
+     `impedimento` y `dependencias`) → `POST …/importaciones/{id}/reversion` con `{ "motivo" }`.
+     Todo o nada; 409 `conflicto` si no está aplicada (`no_aplicada`), se cargó antes de anotar
+     lo creado (`sin_registro`) o algo ya lo usa (`con_dependencias`).
 3. **Coeficientes**: nunca se editan uno por uno. Cuadro borrador (`POST …/cuadros-coeficientes`,
    puede copiar el vigente) → `PUT …/coeficientes` (devuelve la suma y la diferencia) →
    `…/validar` → `…/activar`. Si no suman **exactamente** 1: 422 `coeficientes_no_suman_uno` con
@@ -764,7 +770,7 @@ si aun así llega el 409, recargue el recurso. Los principales:
 | Activo | `EstadoActivo`: operativo, con_falla, en_reparacion, fuera_de_servicio, dado_de_baja | La baja es definitiva. |
 | Cambio de censo | `EstadoCambioCenso`: pendiente → aprobado o rechazado | |
 | Cuadro de coeficientes | `EstadoCuadro`: borrador → vigente → historico | |
-| Importación | `EstadoImportacion`: validada, con_errores, aplicada | Solo `validada` se confirma. |
+| Importación | `EstadoImportacion`: validada, con_errores, aplicada, revertida | Solo `validada` se confirma; solo `aplicada` se revierte. |
 | Comprobante contable | `EstadoComprobante`: borrador → contabilizado | Contabilizado no se edita: se revierte. |
 | Periodo contable | `EstadoPeriodo`: abierto, en_revision, cerrado | Reabrir lo aprueba otra cuenta (`EstadoReapertura`). |
 | Egreso | `EstadoEgreso`: por_autorizar → autorizado → pagado; o anulado | Autoriza otra cuenta. |

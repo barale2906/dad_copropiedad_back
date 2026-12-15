@@ -66,14 +66,35 @@ pub enum EstadoImportacion {
     Validada,
     /// Hay errores: se corrige el archivo y se sube otra vez.
     ConErrores,
-    /// Ya se aplicó (estado final).
+    /// Ya se aplicó.
     Aplicada,
+    /// Se aplicó y después se revirtió: lo que había creado ya no existe (estado final).
+    Revertida,
 }
 
 enum_texto!(EstadoImportacion {
     Validada => "validada",
     ConErrores => "con_errores",
     Aplicada => "aplicada",
+    Revertida => "revertida",
+});
+
+/// Por qué una importación no se puede revertir (ADR 0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpedimentoReversion {
+    /// No está aplicada: no hay nada que deshacer (o ya se revirtió).
+    NoAplicada,
+    /// Se cargó antes de que se anotara lo creado.
+    SinRegistro,
+    /// Algo posterior usa lo que creó, o su cuadro de coeficientes ya se activó.
+    ConDependencias,
+}
+
+enum_texto!(ImpedimentoReversion {
+    NoAplicada => "no_aplicada",
+    SinRegistro => "sin_registro",
+    ConDependencias => "con_dependencias",
 });
 
 /// Error de una fila de la planilla. `fila` cuenta desde 1 e incluye el encabezado (es la

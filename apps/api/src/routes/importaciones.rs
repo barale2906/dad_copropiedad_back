@@ -3,13 +3,14 @@
 //! Flujo: `POST /importaciones/bienes-privados` (cuerpo = el archivo CSV o XLSX) devuelve la
 //! vista previa con los errores por fila → si no hay errores, `POST /importaciones/{id}/confirmar`
 //! lo aplica en una transacción. `GET /importaciones/bienes-privados/plantilla` entrega la
-//! plantilla CSV.
+//! plantilla CSV. `GET /importaciones` lista las cargas y `GET`/`POST /importaciones/{id}/reversion`
+//! muestran y ejecutan su reversión.
 
 use application::{
-    casos_uso::importaciones::{self as uc, FilaVistaPrevia, VistaPrevia},
+    casos_uso::importaciones::{self as uc, FilaVistaPrevia, RevisionReversion, VistaPrevia},
     puertos::{
         RelojSistema,
-        copropiedades::{Importacion, ResumenImportacion},
+        copropiedades::{Dependencia, Importacion, RegistrosImportacion, ResumenImportacion},
     },
 };
 use axum::{
@@ -20,8 +21,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use domain::{
-    CuadroCoeficientesId, EstadoImportacion, ImportacionId, NombreArchivo, TipoArchivo,
-    TipoBienPrivado, importacion::ErrorFila,
+    CuadroCoeficientesId, EstadoImportacion, ImpedimentoReversion, ImportacionId, NombreArchivo,
+    TipoArchivo, TipoBienPrivado, importacion::ErrorFila,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,7 @@ use crate::{
     error::{ApiResult, ErrorRespuesta},
     extractores::{Json, Path, Query},
     openapi::ETIQUETA_IMPORTACIONES,
+    paginacion::{PaginaRespuesta, ParametrosPagina},
     sesion::EnCopropiedad,
     state::AppState,
 };
@@ -53,6 +55,8 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(plantilla))
         .routes(routes!(ver))
         .routes(routes!(confirmar))
+        .routes(routes!(listar))
+        .routes(routes!(ver_reversion, revertir))
 }
 
 /// Error de una fila (sin el valor de la celda).
@@ -118,7 +122,7 @@ impl From<ResumenImportacion> for ResumenRespuesta {
 pub struct ImportacionRespuesta {
     pub id: Uuid,
     pub archivo_id: Uuid,
-    /// `validada` (se puede confirmar), `con_errores` o `aplicada`.
+    /// `validada` (se puede confirmar), `con_errores`, `aplicada` o `revertida`.
     #[schema(value_type = crate::esquemas::EstadoImportacion)]
     pub estado: EstadoImportacion,
     pub total_filas: u32,
@@ -127,6 +131,8 @@ pub struct ImportacionRespuesta {
     pub resumen: ResumenRespuesta,
     pub creada_en: DateTime<Utc>,
     pub aplicada_en: Option<DateTime<Utc>>,
+    pub revertida_en: Option<DateTime<Utc>>,
+    pub motivo_reversion: Option<String>,
 }
 
 impl From<Importacion> for ImportacionRespuesta {
@@ -141,6 +147,8 @@ impl From<Importacion> for ImportacionRespuesta {
             resumen: i.resumen.into(),
             creada_en: i.creada_en,
             aplicada_en: i.aplicada_en,
+            revertida_en: i.revertida_en,
+            motivo_reversion: i.motivo_reversion,
         }
     }
 }
@@ -325,6 +333,163 @@ pub async fn confirmar(
         &RelojSistema,
         &en.ctx,
         id_importacion(ruta),
+    )
+    .await?;
+    Ok(Json(i.into()))
+}
+
+/// Las cargas de bienes privados, de la más reciente a la más antigua.
+#[utoipa::path(
+    get,
+    path = "/importaciones",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ParametrosPagina),
+    responses(
+        (status = OK, description = "Página de importaciones", body = PaginaRespuesta<ImportacionRespuesta>),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn listar(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Query(pagina): Query<ParametrosPagina>,
+) -> ApiResult<Json<PaginaRespuesta<ImportacionRespuesta>>> {
+    let cargas = uc::listar_importaciones(&state.unidad, &en.ctx, pagina.validar()?).await?;
+    Ok(Json(cargas.mapear(ImportacionRespuesta::from).into()))
+}
+
+/// Cuántos registros borraría la reversión.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RegistrosImportacionRespuesta {
+    pub bienes_privados: u32,
+    pub personas: u32,
+    pub titulares: u32,
+    pub agrupaciones: u32,
+    pub cuadros: u32,
+    /// Bienes y personas editados después de la carga: esos cambios se perderían.
+    pub editados: u32,
+}
+
+impl From<RegistrosImportacion> for RegistrosImportacionRespuesta {
+    fn from(r: RegistrosImportacion) -> Self {
+        Self {
+            bienes_privados: r.bienes_privados,
+            personas: r.personas,
+            titulares: r.titulares,
+            agrupaciones: r.agrupaciones,
+            cuadros: r.cuadros,
+            editados: r.editados,
+        }
+    }
+}
+
+/// Algo que usa lo creado y por eso impide revertir.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DependenciaImportacionRespuesta {
+    /// Tabla que lo usa, `cuadro_activado` o `personas_con_cuenta`.
+    #[schema(example = "reservas")]
+    pub concepto: String,
+    pub cantidad: u32,
+}
+
+impl From<Dependencia> for DependenciaImportacionRespuesta {
+    fn from(d: Dependencia) -> Self {
+        Self {
+            concepto: d.concepto,
+            cantidad: d.cantidad,
+        }
+    }
+}
+
+/// Lo que pasaría al revertir.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RevisionReversionRespuesta {
+    /// Por qué no se puede revertir; nulo si se puede.
+    #[schema(value_type = Option<crate::esquemas::ImpedimentoReversion>)]
+    pub impedimento: Option<ImpedimentoReversion>,
+    pub registros: RegistrosImportacionRespuesta,
+    pub dependencias: Vec<DependenciaImportacionRespuesta>,
+}
+
+impl From<RevisionReversion> for RevisionReversionRespuesta {
+    fn from(r: RevisionReversion) -> Self {
+        Self {
+            impedimento: r.impedimento,
+            registros: r.registros.into(),
+            dependencias: r.dependencias.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Petición de reversión.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ReversionImportacionPeticion {
+    /// Por qué se revierte (queda guardado con la importación).
+    #[schema(example = "Los coeficientes se cargaron redondeados")]
+    pub motivo: String,
+}
+
+/// Qué borraría revertir la importación y qué lo impide. No cambia nada.
+#[utoipa::path(
+    get,
+    path = "/importaciones/{importacion_id}/reversion",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(
+        ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
+        ("importacion_id" = Uuid, Path, description = "Importación"),
+    ),
+    responses(
+        (status = OK, description = "Revisión", body = RevisionReversionRespuesta),
+        (status = NOT_FOUND, description = "No existe", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn ver_reversion(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<RevisionReversionRespuesta>> {
+    Ok(Json(
+        uc::revisar_reversion(&state.unidad, &en.ctx, id_importacion(ruta))
+            .await?
+            .into(),
+    ))
+}
+
+/// Revierte una importación aplicada: borra, todo o nada, los bienes, personas, titulares,
+/// agrupaciones y el cuadro borrador que creó.
+#[utoipa::path(
+    post,
+    path = "/importaciones/{importacion_id}/reversion",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(
+        ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
+        ("importacion_id" = Uuid, Path, description = "Importación"),
+    ),
+    request_body = ReversionImportacionPeticion,
+    responses(
+        (status = OK, description = "Revertida", body = ImportacionRespuesta),
+        (status = CONFLICT, description = "No está aplicada, no tiene registro o algo usa lo creado (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Falta el motivo (`validacion`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No existe", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn revertir(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<ReversionImportacionPeticion>,
+) -> ApiResult<Json<ImportacionRespuesta>> {
+    let i = uc::revertir_importacion(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        id_importacion(ruta),
+        &p.motivo,
     )
     .await?;
     Ok(Json(i.into()))

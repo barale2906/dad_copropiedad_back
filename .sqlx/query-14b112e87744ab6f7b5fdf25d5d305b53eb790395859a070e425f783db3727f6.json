@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT revertir_importacion($1, $2, $3, $4) AS \"resultado!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resultado!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "14b112e87744ab6f7b5fdf25d5d305b53eb790395859a070e425f783db3727f6"
+}

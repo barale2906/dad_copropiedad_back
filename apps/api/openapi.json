@@ -39594,6 +39594,281 @@
         ]
       }
     },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Las cargas de bienes privados, de la más reciente a la más antigua.",
+        "operationId": "importaciones_listar",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "description": "Elementos por página (1–200; 50 si se omite).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            },
+            "example": 50
+          },
+          {
+            "name": "despues",
+            "in": "query",
+            "description": "Cursor: el valor `siguiente` de la página anterior. Se omite para la primera página.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de importaciones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaRespuesta_ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/reversion": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Qué borraría revertir la importación y qué lo impide. No cambia nada.",
+        "operationId": "importaciones_ver_reversion",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisión",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionReversionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Revierte una importación aplicada: borra, todo o nada, los bienes, personas, titulares,\nagrupaciones y el cuadro borrador que creó.",
+        "operationId": "importaciones_revertir",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversionImportacionPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revertida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No está aplicada, no tiene registro o algo usa lo creado (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Falta el motivo (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/copropiedades/{copropiedad_id}/organizaciones": {
       "get": {
         "tags": [
@@ -66518,6 +66793,26 @@
           }
         }
       },
+      "DependenciaImportacionRespuesta": {
+        "type": "object",
+        "description": "Algo que usa lo creado y por eso impide revertir.",
+        "required": [
+          "concepto",
+          "cantidad"
+        ],
+        "properties": {
+          "concepto": {
+            "type": "string",
+            "description": "Tabla que lo usa, `cuadro_activado` o `personas_con_cuenta`.",
+            "example": "reservas"
+          },
+          "cantidad": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "DesprendibleDeCuentaRespuesta": {
         "type": "object",
         "description": "Desprendible de la cuenta en una de sus entidades.",
@@ -68732,7 +69027,8 @@
         "enum": [
           "validada",
           "con_errores",
-          "aplicada"
+          "aplicada",
+          "revertida"
         ]
       },
       "EstadoLinea": {
@@ -71933,6 +72229,15 @@
           }
         }
       },
+      "ImpedimentoReversion": {
+        "type": "string",
+        "description": "Por qué una importación no se puede revertir.",
+        "enum": [
+          "no_aplicada",
+          "sin_registro",
+          "con_dependencias"
+        ]
+      },
       "ImportacionRespuesta": {
         "type": "object",
         "description": "Importación.",
@@ -71957,7 +72262,7 @@
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoImportacion",
-            "description": "`validada` (se puede confirmar), `con_errores` o `aplicada`."
+            "description": "`validada` (se puede confirmar), `con_errores`, `aplicada` o `revertida`."
           },
           "total_filas": {
             "type": "integer",
@@ -71988,6 +72293,19 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "revertida_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "motivo_reversion": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -79463,6 +79781,98 @@
           }
         }
       },
+      "PaginaRespuesta_ImportacionRespuesta": {
+        "type": "object",
+        "description": "Página de resultados de un listado.",
+        "required": [
+          "datos"
+        ],
+        "properties": {
+          "datos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Importación.",
+              "required": [
+                "id",
+                "archivo_id",
+                "estado",
+                "total_filas",
+                "filas_validas",
+                "errores",
+                "resumen",
+                "creada_en"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "archivo_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "estado": {
+                  "$ref": "#/components/schemas/EstadoImportacion",
+                  "description": "`validada` (se puede confirmar), `con_errores`, `aplicada` o `revertida`."
+                },
+                "total_filas": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "filas_validas": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "errores": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ErrorFilaImportacionRespuesta"
+                  }
+                },
+                "resumen": {
+                  "$ref": "#/components/schemas/ResumenRespuesta"
+                },
+                "creada_en": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "aplicada_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "revertida_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "motivo_reversion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "Elementos de esta página."
+          },
+          "siguiente": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Cursor para pedir la página siguiente (`despues=<siguiente>`); `null` si es la última."
+          }
+        }
+      },
       "PaginaRespuesta_LeadRespuesta": {
         "type": "object",
         "description": "Página de resultados de un listado.",
@@ -84749,6 +85159,51 @@
           }
         }
       },
+      "RegistrosImportacionRespuesta": {
+        "type": "object",
+        "description": "Cuántos registros borraría la reversión.",
+        "required": [
+          "bienes_privados",
+          "personas",
+          "titulares",
+          "agrupaciones",
+          "cuadros",
+          "editados"
+        ],
+        "properties": {
+          "bienes_privados": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "personas": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "titulares": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "agrupaciones": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cuadros": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "editados": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bienes y personas editados después de la carga: esos cambios se perderían.",
+            "minimum": 0
+          }
+        }
+      },
       "ReglaDto": {
         "type": "object",
         "description": "Regla de mayoría.",
@@ -86329,6 +86784,20 @@
           }
         }
       },
+      "ReversionImportacionPeticion": {
+        "type": "object",
+        "description": "Petición de reversión.",
+        "required": [
+          "motivo"
+        ],
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "description": "Por qué se revierte (queda guardado con la importación).",
+            "example": "Los coeficientes se cargaron redondeados"
+          }
+        }
+      },
       "RevertirPeticion": {
         "type": "object",
         "description": "Reverso de un comprobante.",
@@ -86415,6 +86884,36 @@
           "valido": {
             "type": "boolean",
             "description": "¿Se puede activar?"
+          }
+        }
+      },
+      "RevisionReversionRespuesta": {
+        "type": "object",
+        "description": "Lo que pasaría al revertir.",
+        "required": [
+          "registros",
+          "dependencias"
+        ],
+        "properties": {
+          "impedimento": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImpedimentoReversion",
+                "description": "Por qué no se puede revertir; nulo si se puede."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registros": {
+            "$ref": "#/components/schemas/RegistrosImportacionRespuesta"
+          },
+          "dependencias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DependenciaImportacionRespuesta"
+            }
           }
         }
       },

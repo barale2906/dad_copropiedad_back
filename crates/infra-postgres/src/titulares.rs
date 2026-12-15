@@ -4,16 +4,19 @@
 //! repite el trigger diferido `trg_titularidades_validar`, que se evalúa al confirmar.
 
 use application::{
-    AppError, AppResult,
+    AppError, AppResult, SolicitudPagina,
     puertos::{
         RepositorioImportaciones, RepositorioTitulares,
-        copropiedades::{Importacion, ResumenImportacion, Titularidad},
+        copropiedades::{
+            CreadosPorImportacion, Dependencia, Importacion, RegistrosImportacion,
+            ResumenImportacion, Titularidad,
+        },
     },
 };
 use chrono::{DateTime, Utc};
 use domain::{
-    ArchivoId, BienPrivadoId, CuentaId, EstadoImportacion, ImportacionId, PersonaId, Porcentaje,
-    TipoImportacion, TipoTitularidad, TitularidadId, importacion::ErrorFila,
+    ArchivoId, BienPrivadoId, CuentaId, EstadoImportacion, ImpedimentoReversion, ImportacionId,
+    PersonaId, Porcentaje, TipoImportacion, TipoTitularidad, TitularidadId, importacion::ErrorFila,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -191,6 +194,47 @@ impl RepositorioTitulares for TransaccionPg {
     }
 }
 
+/// Fila de `importaciones`.
+struct FilaImportacion {
+    id: Uuid,
+    tipo: String,
+    archivo_id: Uuid,
+    estado: String,
+    total_filas: i32,
+    filas_validas: i32,
+    errores: serde_json::Value,
+    resumen: serde_json::Value,
+    creada_por: Option<Uuid>,
+    creada_en: DateTime<Utc>,
+    aplicada_en: Option<DateTime<Utc>>,
+    revertida_en: Option<DateTime<Utc>>,
+    motivo_reversion: Option<String>,
+}
+
+impl TryFrom<FilaImportacion> for Importacion {
+    type Error = AppError;
+
+    fn try_from(f: FilaImportacion) -> AppResult<Self> {
+        Ok(Self {
+            id: ImportacionId::from_uuid(f.id),
+            tipo: TipoImportacion::try_from(f.tipo.as_str())?,
+            archivo_id: ArchivoId::from_uuid(f.archivo_id),
+            estado: EstadoImportacion::try_from(f.estado.as_str())?,
+            total_filas: u32::try_from(f.total_filas).unwrap_or(0),
+            filas_validas: u32::try_from(f.filas_validas).unwrap_or(0),
+            errores: serde_json::from_value::<Vec<ErrorFila>>(f.errores)
+                .map_err(AppError::infra)?,
+            resumen: serde_json::from_value::<ResumenImportacion>(f.resumen)
+                .map_err(AppError::infra)?,
+            creada_por: f.creada_por.map(CuentaId::from_uuid),
+            creada_en: f.creada_en,
+            aplicada_en: f.aplicada_en,
+            revertida_en: f.revertida_en,
+            motivo_reversion: f.motivo_reversion,
+        })
+    }
+}
+
 impl RepositorioImportaciones for TransaccionPg {
     async fn insertar_importacion(&mut self, i: &Importacion) -> AppResult<()> {
         sqlx::query!(
@@ -216,33 +260,153 @@ impl RepositorioImportaciones for TransaccionPg {
     }
 
     async fn importacion(&mut self, id: ImportacionId) -> AppResult<Option<Importacion>> {
-        let Some(f) = sqlx::query!(
+        sqlx::query_as!(
+            FilaImportacion,
             "SELECT id, tipo, archivo_id, estado, total_filas, filas_validas, errores, resumen,
-                    creada_por, creada_en, aplicada_en
+                    creada_por, creada_en, aplicada_en, revertida_en, motivo_reversion
              FROM importaciones WHERE id = $1",
             id.as_uuid(),
         )
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(AppError::infra)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Importacion {
-            id: ImportacionId::from_uuid(f.id),
-            tipo: TipoImportacion::try_from(f.tipo.as_str())?,
-            archivo_id: ArchivoId::from_uuid(f.archivo_id),
-            estado: EstadoImportacion::try_from(f.estado.as_str())?,
-            total_filas: u32::try_from(f.total_filas).unwrap_or(0),
-            filas_validas: u32::try_from(f.filas_validas).unwrap_or(0),
-            errores: serde_json::from_value::<Vec<ErrorFila>>(f.errores)
-                .map_err(AppError::infra)?,
-            resumen: serde_json::from_value::<ResumenImportacion>(f.resumen)
-                .map_err(AppError::infra)?,
-            creada_por: f.creada_por.map(CuentaId::from_uuid),
-            creada_en: f.creada_en,
-            aplicada_en: f.aplicada_en,
-        }))
+        .map(Importacion::try_from)
+        .transpose()
+    }
+
+    async fn importaciones(
+        &mut self,
+        tipo: TipoImportacion,
+        pagina: SolicitudPagina,
+    ) -> AppResult<Vec<Importacion>> {
+        sqlx::query_as!(
+            FilaImportacion,
+            "SELECT id, tipo, archivo_id, estado, total_filas, filas_validas, errores, resumen,
+                    creada_por, creada_en, aplicada_en, revertida_en, motivo_reversion
+             FROM importaciones
+             WHERE tipo = $1 AND ($2::uuid IS NULL OR id < $2)
+             ORDER BY id DESC LIMIT $3",
+            tipo.as_str(),
+            pagina.despues(),
+            pagina.filas_a_consultar(),
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(Importacion::try_from)
+        .collect()
+    }
+
+    async fn registrar_creados(
+        &mut self,
+        id: ImportacionId,
+        creados: &CreadosPorImportacion,
+    ) -> AppResult<()> {
+        let bienes: Vec<Uuid> = creados.bienes.iter().map(|b| b.as_uuid()).collect();
+        let (clases, ids): (Vec<String>, Vec<Uuid>) = creados
+            .agrupaciones
+            .iter()
+            .map(|g| ("agrupacion", g.as_uuid()))
+            .chain(bienes.iter().map(|b| ("bien_privado", *b)))
+            .chain(creados.personas.iter().map(|p| ("persona", p.as_uuid())))
+            .chain(creados.cuadro.iter().map(|c| ("cuadro", c.as_uuid())))
+            .map(|(clase, id)| (clase.to_owned(), id))
+            .unzip();
+        sqlx::query!(
+            "INSERT INTO importacion_registros (tenant_id, importacion_id, clase, registro_id)
+             SELECT $1::uuid, $2::uuid, c.clase, c.id FROM unnest($3::text[], $4::uuid[]) AS c (clase, id)
+             UNION ALL
+             SELECT $1::uuid, $2::uuid, 'titularidad', t.id FROM titularidades t
+             WHERE t.bien_privado_id = ANY ($5)",
+            self.ctx.tenant_id.as_uuid(),
+            id.as_uuid(),
+            &clases,
+            &ids,
+            &bienes,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn registros_de_importacion(
+        &mut self,
+        id: ImportacionId,
+    ) -> AppResult<RegistrosImportacion> {
+        let f = sqlx::query!(
+            r#"SELECT
+                 count(*) FILTER (WHERE g.clase = 'bien_privado') AS "bienes!",
+                 count(*) FILTER (WHERE g.clase = 'persona') AS "personas!",
+                 count(*) FILTER (WHERE g.clase = 'titularidad') AS "titulares!",
+                 count(*) FILTER (WHERE g.clase = 'agrupacion') AS "agrupaciones!",
+                 count(*) FILTER (WHERE g.clase = 'cuadro') AS "cuadros!",
+                 count(*) FILTER (WHERE coalesce(p.actualizado_en, b.actualizado_en)
+                                        > i.aplicada_en) AS "editados!"
+               FROM importacion_registros g
+               JOIN importaciones i ON i.id = g.importacion_id
+               LEFT JOIN personas p ON g.clase = 'persona' AND p.id = g.registro_id
+               LEFT JOIN bienes_privados b ON g.clase = 'bien_privado' AND b.id = g.registro_id
+               WHERE g.importacion_id = $1"#,
+            id.as_uuid(),
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        let n = |v: i64| u32::try_from(v).unwrap_or(u32::MAX);
+        Ok(RegistrosImportacion {
+            bienes_privados: n(f.bienes),
+            personas: n(f.personas),
+            titulares: n(f.titulares),
+            agrupaciones: n(f.agrupaciones),
+            cuadros: n(f.cuadros),
+            editados: n(f.editados),
+        })
+    }
+
+    async fn dependencias_de_importacion(
+        &mut self,
+        id: ImportacionId,
+    ) -> AppResult<Vec<Dependencia>> {
+        let filas = sqlx::query!(
+            r#"SELECT concepto AS "concepto!", sum(cantidad)::bigint AS "cantidad!"
+               FROM importacion_dependencias($1) GROUP BY concepto ORDER BY concepto"#,
+            id.as_uuid(),
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(filas
+            .into_iter()
+            .map(|f| Dependencia {
+                concepto: f.concepto,
+                cantidad: u32::try_from(f.cantidad).unwrap_or(u32::MAX),
+            })
+            .collect())
+    }
+
+    async fn revertir_importacion(
+        &mut self,
+        id: ImportacionId,
+        cuenta: Option<CuentaId>,
+        motivo: &str,
+        ahora: DateTime<Utc>,
+    ) -> AppResult<Option<ImpedimentoReversion>> {
+        let resultado = sqlx::query_scalar!(
+            r#"SELECT revertir_importacion($1, $2, $3, $4) AS "resultado!""#,
+            id.as_uuid(),
+            cuenta.map(CuentaId::as_uuid) as Option<Uuid>,
+            motivo,
+            ahora,
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(|e| error_escritura(e, "la importación ya se revirtió", "algo usa lo que creó"))?;
+        match resultado.as_str() {
+            "revertida" => Ok(None),
+            otro => Ok(Some(ImpedimentoReversion::try_from(otro)?)),
+        }
     }
 
     async fn marcar_aplicada(

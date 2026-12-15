@@ -15,10 +15,10 @@ use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
     AgrupacionId, ArchivoId, BienPrivadoId, CodigoAgrupacion, CodigoBienPrivado, CodigoDane,
     Coeficiente, CuadroCoeficientesId, CuentaId, DireccionCorreo, Documento, EstadoCopropiedad,
-    EstadoCuadro, EstadoImportacion, FormaCopropiedad, Horario, ImportacionId,
-    ModuloContribucionId, Nit, NumeroBienPrivado, PersonaId, PlantillaNomenclatura, Porcentaje,
-    PuntoAtencionId, Telefono, TipoAgrupacion, TipoBienPrivado, TipoCopropiedad, TipoCuadro,
-    TipoDocumento, TipoImportacion, TipoPersona, TipoPuntoAtencion, TipoTitularidad,
+    EstadoCuadro, EstadoImportacion, FormaCopropiedad, Horario, ImpedimentoReversion,
+    ImportacionId, ModuloContribucionId, Nit, NumeroBienPrivado, PersonaId, PlantillaNomenclatura,
+    Porcentaje, PuntoAtencionId, Telefono, TipoAgrupacion, TipoBienPrivado, TipoCopropiedad,
+    TipoCuadro, TipoDocumento, TipoImportacion, TipoPersona, TipoPuntoAtencion, TipoTitularidad,
     TipoUsoExclusivo, TitularidadId, UsoBienPrivado, UsoExclusivoId, importacion::ErrorFila,
 };
 use rust_decimal::Decimal;
@@ -593,6 +593,40 @@ pub struct Importacion {
     pub creada_por: Option<CuentaId>,
     pub creada_en: DateTime<Utc>,
     pub aplicada_en: Option<DateTime<Utc>>,
+    pub revertida_en: Option<DateTime<Utc>>,
+    /// Por qué se revirtió.
+    pub motivo_reversion: Option<String>,
+}
+
+/// Lo que creó una importación de bienes privados: es lo que borra su reversión.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CreadosPorImportacion {
+    pub agrupaciones: Vec<AgrupacionId>,
+    /// Sus titularidades se anotan a partir de estos bienes, que son nuevos.
+    pub bienes: Vec<BienPrivadoId>,
+    /// Solo las personas que no existían.
+    pub personas: Vec<PersonaId>,
+    pub cuadro: Option<CuadroCoeficientesId>,
+}
+
+/// Cuántos registros borraría la reversión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RegistrosImportacion {
+    pub bienes_privados: u32,
+    pub personas: u32,
+    pub titulares: u32,
+    pub agrupaciones: u32,
+    pub cuadros: u32,
+    /// Bienes y personas que se editaron después de la carga (esos cambios se perderían).
+    pub editados: u32,
+}
+
+/// Algo que usa lo creado por la importación e impide revertirla.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependencia {
+    /// Tabla que lo referencia, `cuadro_activado` o `personas_con_cuenta`.
+    pub concepto: String,
+    pub cantidad: u32,
 }
 
 /// Persistencia de las importaciones masivas (ADR 0006).
@@ -608,6 +642,42 @@ pub trait RepositorioImportaciones: Send {
         &mut self,
         id: ImportacionId,
     ) -> impl Future<Output = AppResult<Option<Importacion>>> + Send;
+
+    /// Importaciones de un tipo, de la más reciente a la más antigua (el cursor es el último id).
+    fn importaciones(
+        &mut self,
+        tipo: TipoImportacion,
+        pagina: SolicitudPagina,
+    ) -> impl Future<Output = AppResult<Vec<Importacion>>> + Send;
+
+    /// Anota lo que creó una importación, para poder revertirla.
+    fn registrar_creados(
+        &mut self,
+        id: ImportacionId,
+        creados: &CreadosPorImportacion,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Cuántos registros borraría la reversión.
+    fn registros_de_importacion(
+        &mut self,
+        id: ImportacionId,
+    ) -> impl Future<Output = AppResult<RegistrosImportacion>> + Send;
+
+    /// Lo que usa los registros de la importación y por eso impide revertirla.
+    fn dependencias_de_importacion(
+        &mut self,
+        id: ImportacionId,
+    ) -> impl Future<Output = AppResult<Vec<Dependencia>>> + Send;
+
+    /// Borra, todo o nada, lo que creó la importación y la marca como revertida.
+    /// `Some(impedimento)` = no se pudo y no se cambió nada.
+    fn revertir_importacion(
+        &mut self,
+        id: ImportacionId,
+        cuenta: Option<CuentaId>,
+        motivo: &str,
+        ahora: DateTime<Utc>,
+    ) -> impl Future<Output = AppResult<Option<ImpedimentoReversion>>> + Send;
 
     /// Marca la importación como aplicada con su resumen.
     fn marcar_aplicada(

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO importacion_registros (tenant_id, importacion_id, clase, registro_id)\n             SELECT $1::uuid, $2::uuid, c.clase, c.id FROM unnest($3::text[], $4::uuid[]) AS c (clase, id)\n             UNION ALL\n             SELECT $1::uuid, $2::uuid, 'titularidad', t.id FROM titularidades t\n             WHERE t.bien_privado_id = ANY ($5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e33512409c4f1126c5ecadd0bb8c2c7adafb412ac46e9244ecbc89f01aadf7aa"
+}

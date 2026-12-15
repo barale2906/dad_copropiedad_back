@@ -9,6 +9,9 @@
 //!    privados, personas, titulares (con su rol derivado) y un cuadro de coeficientes
 //!    **borrador** con los coeficientes del archivo (activarlo sigue siendo una decisión aparte).
 //!
+//! 3. [`revisar_reversion`] y [`revertir_importacion`] (ADR 0026): borran, todo o nada, lo que
+//!    creó una carga aplicada, mientras nada más lo use.
+//!
 //! Ni la auditoría ni los errores guardados repiten valores de las celdas.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,15 +19,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use domain::{
     AgrupacionId, BienPrivadoId, ClasificacionArchivo, CodigoAgrupacion, CodigoBienPrivado,
     Coeficiente, ConjuntoTitulares, CuadroCoeficientesId, EstadoCuadro, EstadoImportacion,
-    ImportacionId, NombreArchivo, Permiso, PlantillaNomenclatura, TipoAgrupacion, TipoArchivo,
-    TipoBienPrivado, TipoCuadro, TipoImportacion, TipoPersona, TipoTitularidad, TitularNuevo,
-    UsoBienPrivado,
+    ImpedimentoReversion, ImportacionId, NombreArchivo, Permiso, PlantillaNomenclatura,
+    TipoAgrupacion, TipoArchivo, TipoBienPrivado, TipoCuadro, TipoImportacion, TipoPersona,
+    TipoTitularidad, TitularNuevo, UsoBienPrivado,
+    copropiedad::texto_obligatorio,
     importacion::{Encabezados, ErrorFila, TitularImportado},
 };
 use rust_decimal::Decimal;
 
 use crate::{
-    AppError, AppResult, Contexto,
+    AppError, AppResult, Contexto, Pagina, SolicitudPagina,
     auditoria::{AccionAuditoria, DetalleAuditoria, EventoAuditoria},
     casos_uso::{
         archivos::{ArchivoSubido, borrar_huerfano, nuevo_archivo, registrar_en},
@@ -37,7 +41,8 @@ use crate::{
         RepositorioImportaciones, RepositorioPersonas, RepositorioRoles, RepositorioTitulares,
         Transaccion, UnidadDeTrabajo,
         copropiedades::{
-            Agrupacion, BienPrivado, CuadroCoeficientes, Importacion, ResumenImportacion,
+            Agrupacion, BienPrivado, CreadosPorImportacion, CuadroCoeficientes, Dependencia,
+            Importacion, RegistrosImportacion, ResumenImportacion,
         },
     },
 };
@@ -46,6 +51,8 @@ pub(crate) const ACCION_IMPORTAR: AccionAuditoria =
     AccionAuditoria::new("importaciones.bienes_privados.validar");
 pub(crate) const ACCION_CONFIRMAR: AccionAuditoria =
     AccionAuditoria::new("importaciones.bienes_privados.aplicar");
+pub(crate) const ACCION_REVERTIR: AccionAuditoria =
+    AccionAuditoria::new("importaciones.bienes_privados.revertir");
 
 /// Filas de datos máximas por archivo.
 pub const MAXIMO_FILAS: usize = 5_000;
@@ -373,6 +380,8 @@ where
             creada_por: ctx.actor_id,
             creada_en: reloj.ahora(),
             aplicada_en: None,
+            revertida_en: None,
+            motivo_reversion: None,
         };
         tx.insertar_importacion(&importacion).await?;
         let detalle = DetalleAuditoria::vacio()
@@ -474,6 +483,11 @@ where
         EstadoImportacion::Aplicada => {
             return Err(AppError::Conflicto("la importación ya se aplicó".into()));
         }
+        EstadoImportacion::Revertida => {
+            return Err(AppError::Conflicto(
+                "la importación se revirtió: suba el archivo de nuevo".into(),
+            ));
+        }
         EstadoImportacion::ConErrores => {
             return Err(AppError::Conflicto(
                 "la importación tiene errores: corrija el archivo e impórtelo de nuevo".into(),
@@ -492,7 +506,8 @@ where
             "los datos cambiaron desde la vista previa: importe el archivo de nuevo".into(),
         ));
     }
-    let resumen = aplicar(&mut tx, reloj, ctx, &analisis).await?;
+    let (resumen, creados) = aplicar(&mut tx, reloj, ctx, &analisis).await?;
+    tx.registrar_creados(id, &creados).await?;
     let ahora = reloj.ahora();
     tx.marcar_aplicada(id, &resumen, ahora).await?;
     let detalle = DetalleAuditoria::vacio()
@@ -515,7 +530,7 @@ async fn aplicar<T>(
     reloj: &impl Reloj,
     ctx: &Contexto,
     analisis: &Analisis,
-) -> AppResult<ResumenImportacion>
+) -> AppResult<(ResumenImportacion, CreadosPorImportacion)>
 where
     T: RepositorioBienesPrivados
         + RepositorioCoeficientes
@@ -525,6 +540,7 @@ where
         + RegistroAuditoria,
 {
     let mut resumen = resumen_previo(analisis);
+    let mut creados = CreadosPorImportacion::default();
     let mut nuevas: BTreeMap<String, AgrupacionId> = BTreeMap::new();
     let mut coeficientes: BTreeMap<BienPrivadoId, Coeficiente> = BTreeMap::new();
     for b in &analisis.bienes {
@@ -567,6 +583,7 @@ where
             coeficiente: None,
         };
         tx.insertar_bien(&bien).await?;
+        creados.bienes.push(bien.id);
         if let Some(c) = b.coeficiente {
             coeficientes.insert(bien.id, c);
         }
@@ -589,6 +606,9 @@ where
             )
             .await?;
             resumen.personas_nuevas += u32::from(nueva);
+            if nueva {
+                creados.personas.push(p.id);
+            }
             personas.push(p);
         }
         let conjunto = conjunto_de(b, |t| {
@@ -623,7 +643,145 @@ where
         tx.reemplazar_coeficientes(cuadro.id, &filas).await?;
         resumen.cuadro_borrador_id = Some(cuadro.id);
     }
-    Ok(resumen)
+    creados.agrupaciones = nuevas.into_values().collect();
+    creados.cuadro = resumen.cuadro_borrador_id;
+    Ok((resumen, creados))
+}
+
+/// Lo que pasaría al revertir una importación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionReversion {
+    pub registros: RegistrosImportacion,
+    pub dependencias: Vec<Dependencia>,
+    /// `None` = se puede revertir.
+    pub impedimento: Option<ImpedimentoReversion>,
+}
+
+/// Las importaciones de bienes privados, de la más reciente a la más antigua.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `importaciones.ejecutar`.
+pub async fn listar_importaciones<U>(
+    unidad: &U,
+    ctx: &Contexto,
+    pagina: SolicitudPagina,
+) -> AppResult<Pagina<Importacion>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: RepositorioImportaciones,
+{
+    ctx.exigir(Permiso::ImportacionesEjecutar)?;
+    let filas = unidad
+        .iniciar(ctx)
+        .await?
+        .importaciones(TipoImportacion::BienesPrivados, pagina)
+        .await?;
+    Ok(Pagina::desde_filas(filas, pagina, |i| i.id.as_uuid()))
+}
+
+async fn bienes_privados_en<T>(tx: &mut T, id: ImportacionId) -> AppResult<Importacion>
+where
+    T: RepositorioImportaciones,
+{
+    tx.importacion(id)
+        .await?
+        .filter(|i| i.tipo == TipoImportacion::BienesPrivados)
+        .ok_or(AppError::NoEncontrado("importación"))
+}
+
+/// Qué borraría la reversión y qué la impide. No cambia nada.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `importaciones.ejecutar`; [`AppError::NoEncontrado`].
+pub async fn revisar_reversion<U>(
+    unidad: &U,
+    ctx: &Contexto,
+    id: ImportacionId,
+) -> AppResult<RevisionReversion>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: RepositorioImportaciones,
+{
+    ctx.exigir(Permiso::ImportacionesEjecutar)?;
+    let mut tx = unidad.iniciar(ctx).await?;
+    let importacion = bienes_privados_en(&mut tx, id).await?;
+    let registros = tx.registros_de_importacion(id).await?;
+    let dependencias = if importacion.estado == EstadoImportacion::Aplicada {
+        tx.dependencias_de_importacion(id).await?
+    } else {
+        Vec::new()
+    };
+    let impedimento = if importacion.estado != EstadoImportacion::Aplicada {
+        Some(ImpedimentoReversion::NoAplicada)
+    } else if registros.bienes_privados == 0 {
+        Some(ImpedimentoReversion::SinRegistro)
+    } else if dependencias.is_empty() {
+        None
+    } else {
+        Some(ImpedimentoReversion::ConDependencias)
+    };
+    Ok(RevisionReversion {
+        registros,
+        dependencias,
+        impedimento,
+    })
+}
+
+/// Revierte una importación aplicada: borra lo que creó, todo o nada.
+///
+/// # Errors
+///
+/// - [`AppError::SinPermiso`] sin `importaciones.ejecutar`; [`AppError::NoEncontrado`].
+/// - [`AppError::Validacion`] sin motivo.
+/// - [`AppError::Conflicto`] si no está aplicada, no tiene registro de lo creado o algo lo usa.
+pub async fn revertir_importacion<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    id: ImportacionId,
+    motivo: &str,
+) -> AppResult<Importacion>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: RepositorioImportaciones + RegistroAuditoria,
+{
+    ctx.exigir(Permiso::ImportacionesEjecutar)?;
+    let motivo = texto_obligatorio("motivo", motivo, 500)?;
+    let mut tx = unidad.iniciar(ctx).await?;
+    let mut importacion = bienes_privados_en(&mut tx, id).await?;
+    let registros = tx.registros_de_importacion(id).await?;
+    let ahora = reloj.ahora();
+    if let Some(impedimento) = tx
+        .revertir_importacion(id, ctx.actor_id, &motivo, ahora)
+        .await?
+    {
+        return Err(AppError::Conflicto(
+            match impedimento {
+                ImpedimentoReversion::NoAplicada => "la importación no está aplicada",
+                ImpedimentoReversion::SinRegistro => {
+                    "la importación se cargó antes de poder revertirse"
+                }
+                ImpedimentoReversion::ConDependencias => {
+                    "no se puede revertir: ya se usa lo que creó esa importación"
+                }
+            }
+            .into(),
+        ));
+    }
+    let detalle = DetalleAuditoria::vacio()
+        .con("bienes_privados", registros.bienes_privados)?
+        .con("titulares", registros.titulares)?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_REVERTIR, "importacion", id.as_uuid()).con_detalle(detalle),
+    )
+    .await?;
+    tx.confirmar().await?;
+    importacion.estado = EstadoImportacion::Revertida;
+    importacion.revertida_en = Some(ahora);
+    importacion.motivo_reversion = Some(motivo);
+    Ok(importacion)
 }
 
 #[cfg(test)]
