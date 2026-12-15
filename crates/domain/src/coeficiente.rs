@@ -60,10 +60,34 @@ impl Coeficiente {
     /// [`DominioError::CoeficienteInvalido`] si no es un número, queda fuera de (0, 1] o tiene
     /// más de [`Self::ESCALA`] decimales como fracción.
     pub fn desde_texto(texto: &str) -> Result<Self, DominioError> {
+        Self::leer(texto, false)
+    }
+
+    /// Lee un coeficiente de una **planilla**: siempre es un porcentaje, con o sin `%`, porque
+    /// así llegan los listados de las copropiedades (`"0,1755"` = 0,1755 % → `0.001755`).
+    ///
+    /// ```
+    /// use domain::Coeficiente;
+    /// use rust_decimal::Decimal;
+    ///
+    /// let c = Coeficiente::desde_planilla("0,1755").expect("válido");
+    /// assert_eq!(c.valor(), Decimal::new(1755, 6));
+    /// assert_eq!(Coeficiente::desde_planilla("0,1755 %").expect("válido"), c);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`DominioError::CoeficienteInvalido`] si no es un número, queda fuera de (0, 100] o tiene
+    /// más de 6 decimales como porcentaje.
+    pub fn desde_planilla(texto: &str) -> Result<Self, DominioError> {
+        Self::leer(texto, true)
+    }
+
+    fn leer(texto: &str, sin_simbolo_es_porcentaje: bool) -> Result<Self, DominioError> {
         let limpio: String = texto.chars().filter(|c| !c.is_whitespace()).collect();
         let (numero, es_porcentaje) = match limpio.strip_suffix('%') {
             Some(n) => (n, true),
-            None => (limpio.as_str(), false),
+            None => (limpio.as_str(), sin_simbolo_es_porcentaje),
         };
         let numero = numero.replace(',', ".");
         if numero.is_empty() || numero.matches('.').count() > 1 {
@@ -138,6 +162,25 @@ mod pruebas_texto {
                 esperado,
                 "{texto}"
             );
+        }
+    }
+
+    #[test]
+    fn en_una_planilla_el_numero_siempre_es_porcentaje() {
+        for (texto, esperado) in [
+            ("0,1755", dec!(0.001755)),
+            ("0.1755 %", dec!(0.001755)),
+            ("1", dec!(0.01)),
+            ("100", dec!(1)),
+        ] {
+            assert_eq!(
+                Coeficiente::desde_planilla(texto).expect(texto).valor(),
+                esperado,
+                "{texto}"
+            );
+        }
+        for texto in ["0", "100,1", "0,1234567", "abc"] {
+            assert!(Coeficiente::desde_planilla(texto).is_err(), "{texto:?}");
         }
     }
 

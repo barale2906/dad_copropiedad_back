@@ -4,7 +4,8 @@
 //!   español guarda con `;`), UTF-8 con o sin BOM, comillas estándar.
 //! - **XLSX** (`calamine`, Rust puro): primera hoja del libro. Los números se convierten a texto
 //!   con su representación más corta (`0.00523`, `506`), así el dominio los valida igual que si
-//!   vinieran de un CSV. Las celdas con formato de fecha salen como `AAAA-MM-DD`.
+//!   vinieran de un CSV. Las celdas con formato de fecha salen como `AAAA-MM-DD` y las de
+//!   porcentaje como se ven (`0.1755%`), no como la fracción que Excel guarda por dentro.
 //!
 //! Solo lectura y sin IO: recibe los bytes ya validados por tipo (`TipoArchivo::validar_planilla`).
 //! Los errores no repiten el contenido del archivo (puede tener datos personales).
@@ -15,6 +16,7 @@ use application::{AppError, AppResult, puertos::LectorPlanillas};
 use calamine::{Data, ExcelDateTime, Reader, Xlsx};
 use chrono::{Days, NaiveDate};
 use domain::TipoArchivo;
+use rust_decimal::Decimal;
 
 /// Lector de CSV y XLSX.
 #[derive(Debug, Clone, Copy, Default)]
@@ -76,16 +78,59 @@ fn fecha_excel(f: &ExcelDateTime) -> Option<String> {
         .map(|d| d.format("%Y-%m-%d").to_string())
 }
 
+/// Un formato de número multiplica por 100 si tiene un `%` que no sea texto literal (entre
+/// comillas o tras `\`).
+fn es_formato_porcentaje(formato: &str) -> bool {
+    let (mut literal, mut escapado) = (false, false);
+    for c in formato.chars() {
+        match c {
+            _ if escapado => escapado = false,
+            '"' => literal = !literal,
+            _ if literal => {}
+            '\\' => escapado = true,
+            '%' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Número de una celda con formato de porcentaje, escrito como se ve.
+fn porcentaje_excel(d: &Data) -> Option<String> {
+    let numero = match d {
+        Data::Float(f) => f.to_string(),
+        Data::Int(i) => i.to_string(),
+        _ => return None,
+    };
+    let valor = numero
+        .parse::<Decimal>()
+        .ok()?
+        .checked_mul(Decimal::ONE_HUNDRED)?;
+    Some(format!("{}%", valor.normalize()))
+}
+
 fn leer_xlsx(contenido: &[u8]) -> AppResult<Vec<Vec<String>>> {
     let mut libro: Xlsx<_> =
         calamine::open_workbook_from_rs(Cursor::new(contenido)).map_err(|_| ilegible())?;
-    let hoja = libro
-        .worksheet_range_at(0)
-        .ok_or_else(ilegible)?
-        .map_err(|_| ilegible())?;
-    Ok(hoja
-        .rows()
-        .map(|fila| fila.iter().map(celda).collect())
+    let nombre = libro.sheet_names().first().cloned().ok_or_else(ilegible)?;
+    let hoja = libro.worksheet_range(&nombre).map_err(|_| ilegible())?;
+    let estilos = libro.worksheet_style(&nombre).map_err(|_| ilegible())?;
+    let (primera_fila, primera_columna) = hoja.start().unwrap_or_default();
+    Ok((primera_fila..)
+        .zip(hoja.rows())
+        .map(|(f, fila)| {
+            (primera_columna..)
+                .zip(fila)
+                .map(|(c, d)| {
+                    estilos
+                        .get((f, c))
+                        .and_then(|e| e.number_format.as_ref())
+                        .filter(|n| es_formato_porcentaje(&n.format_code))
+                        .and_then(|_| porcentaje_excel(d))
+                        .unwrap_or_else(|| celda(d))
+                })
+                .collect()
+        })
         .collect())
 }
 
@@ -130,7 +175,19 @@ mod tests {
             .expect("legible");
         assert_eq!(filas[0][0], "agrupacion");
         assert_eq!(filas[1][1], "506");
-        assert_eq!(filas[1][3], "0.00523");
+        assert_eq!(filas[1][3], "0.523");
+    }
+
+    #[test]
+    fn las_celdas_con_formato_de_porcentaje_salen_como_se_ven() {
+        let contenido = include_bytes!("../tests/fixtures/formatos_porcentaje.xlsx");
+        let filas = LectorCsvXlsx
+            .leer(TipoArchivo::Xlsx, contenido)
+            .expect("legible");
+        assert_eq!(filas[1], ["0.1755%", "50%"]);
+        assert_eq!(filas[2][0], "0.1766%");
+        // Un «%» entre comillas es solo texto: el número ya es el porcentaje.
+        assert_eq!(filas[3], ["0.1755", "50"]);
     }
 
     #[test]

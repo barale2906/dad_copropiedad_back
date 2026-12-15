@@ -176,8 +176,8 @@ async fn token_plataforma(c: &Cliente, o: &OpcionesSiembra) -> anyhow::Result<St
     }
 }
 
-/// Coeficientes de `n` bienes que suman exactamente 1 (8 decimales): el último absorbe el
-/// residuo del redondeo.
+/// Coeficientes de `n` bienes, en porcentaje como los pide la planilla, que suman exactamente
+/// 100 (6 decimales): el último absorbe el residuo del redondeo.
 pub fn coeficientes(n: usize) -> Vec<String> {
     const ESCALA: u64 = 100_000_000;
     let n64 = n as u64;
@@ -189,7 +189,7 @@ pub fn coeficientes(n: usize) -> Vec<String> {
             } else {
                 base
             };
-            format!("0.{v:08}")
+            format!("{}.{:06}", v / 1_000_000, v % 1_000_000)
         })
         .collect()
 }
@@ -480,11 +480,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn los_coeficientes_suman_exactamente_uno() {
+    fn los_coeficientes_suman_exactamente_cien() {
         for n in [2, 3, 7, 300, 1000] {
             let total: u64 = coeficientes(n)
                 .iter()
-                .map(|c| c.trim_start_matches("0.").parse::<u64>().expect("entero"))
+                .map(|c| c.replace('.', "").parse::<u64>().expect("entero"))
                 .sum();
             assert_eq!(total, 100_000_000, "{n} bienes");
         }

@@ -14,7 +14,7 @@
 //! | `codigo` | no (se calcula con la plantilla de la PH) | `3506` |
 //! | `tipo` | no (`apartamento`) | `parqueadero` |
 //! | `area_m2` | no | `72,5` |
-//! | `coeficiente` | no | `0,5230 %` o `0.005230` |
+//! | `coeficiente` | no | porcentaje: `0,1755` (o `0,1755 %`) |
 //! | `propietario` | no | `Ana Pérez` |
 //! | `documento` | si viene `propietario` | `52123456` |
 //! | `telefono` | no | `573001234567` |
@@ -283,11 +283,11 @@ impl Encabezados {
                 })
         });
         let coeficiente = leer(Columna::Coeficiente).and_then(|v| {
-            Coeficiente::desde_texto(v)
+            Coeficiente::desde_planilla(v)
                 .map_err(|_| {
                     error(
                         Columna::Coeficiente,
-                        "escriba un número como 0,5230 % o 0.005230",
+                        "escriba el porcentaje (0 a 100, máximo 6 decimales), p. ej. 0,1755",
                     )
                 })
                 .ok()
@@ -533,6 +533,14 @@ mod tests {
     }
 
     #[test]
+    fn el_coeficiente_sin_simbolo_es_un_porcentaje() {
+        let f = encabezados()
+            .fila(2, &fila(&["t3", "506", "", "", "0,1755"]))
+            .expect("válida");
+        assert_eq!(f.coeficiente.expect("coeficiente").valor(), dec!(0.001755));
+    }
+
+    #[test]
     fn fila_sin_propietario_es_valida() {
         let f = encabezados()
             .fila(3, &fila(&["", "P-01", "parqueadero"]))
@@ -551,7 +559,7 @@ mod tests {
                     "",
                     "castillo",
                     "-1",
-                    "2",
+                    "200",
                     "Ana",
                     "",
                     "12",

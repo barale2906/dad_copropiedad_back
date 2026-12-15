@@ -42,9 +42,9 @@ use crate::{
 /// Plantilla CSV de bienes privados (separada por `;`, como la guarda Excel en español).
 pub const PLANTILLA_BIENES_PRIVADOS: &str = "agrupacion;numero;codigo;tipo;area_m2;coeficiente;\
 propietario;documento;telefono;correo;porcentaje\n\
-T3;506;;apartamento;72,5;0,5230 %;Ana Pérez;52123456;573001234567;ana@correo.co;50\n\
+T3;506;;apartamento;72,5;0,5230;Ana Pérez;52123456;573001234567;ana@correo.co;50\n\
 T3;506;;;;;Luis Gómez;79123456;;;50\n\
-T3;P-12;;parqueadero;12;0,0800 %;;;;;\n";
+T3;P-12;;parqueadero;12;0,0800;;;;;\n";
 
 /// Rutas de importaciones.
 pub fn rutas() -> OpenApiRouter<AppState> {
@@ -209,6 +209,9 @@ pub struct DatosPlanilla {
 
 /// Sube y valida una planilla de bienes privados (CSV o XLSX). No aplica nada: devuelve la
 /// vista previa con los errores por fila. El tipo se detecta por el contenido.
+///
+/// El `coeficiente` del archivo es un **porcentaje**, con o sin `%` (`0,1755` = 0,1755 %); la
+/// vista previa lo devuelve como fracción.
 #[utoipa::path(
     post,
     path = "/importaciones/bienes-privados",

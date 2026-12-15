@@ -39263,6 +39263,7 @@
           "importaciones"
         ],
         "summary": "Sube y valida una planilla de bienes privados (CSV o XLSX). No aplica nada: devuelve la\nvista previa con los errores por fila. El tipo se detecta por el contenido.",
+        "description": "El `coeficiente` del archivo es un **porcentaje**, con o sin `%` (`0,1755` = 0,1755 %); la\nvista previa lo devuelve como fracción.",
         "operationId": "importaciones_importar",
         "parameters": [
           {

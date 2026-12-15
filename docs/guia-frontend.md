@@ -538,8 +538,9 @@ correspondencia (un residente solo ve las de su bien).
    `GET …/importaciones/bienes-privados/plantilla` → `POST …/importaciones/bienes-privados`
    (archivo crudo; devuelve la **vista previa** con errores por fila, sin aplicar nada) →
    `POST …/importaciones/{id}/confirmar`. Muestre los errores en una tabla por fila y columna
-   (el mensaje no repite el valor de la celda). La vista previa trae el `coeficiente` de cada
-   bien: muestre la suma antes de confirmar.
+   (el mensaje no repite el valor de la celda). En la planilla el coeficiente es un
+   **porcentaje**, con o sin `%` (`0,1755` = 0,1755 %). La vista previa trae el `coeficiente` de
+   cada bien ya como **fracción** (`"0.001755"`): muestre la suma antes de confirmar (debe dar 1).
    - **Deshacer una carga** (ADR 0026): `GET …/importaciones` (las más recientes primero) →
      `GET …/importaciones/{id}/reversion` (cuántos registros se borrarían, `editados`,
      `impedimento` y `dependencias`) → `POST …/importaciones/{id}/reversion` con `{ "motivo" }`.
