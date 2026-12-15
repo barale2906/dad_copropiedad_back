@@ -372,3 +372,132 @@ async fn carga_masiva_de_usuarios_con_vista_previa_y_confirmacion(pool: PgPool) 
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
 }
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn editar_usuarios_corrige_el_correo_pendiente_y_respeta_las_cuentas_compartidas(
+    pool: PgPool,
+) {
+    let api = api_sin_registro(pool).await;
+    let root = superusuario(&api).await;
+    let (s, ph) = alta_ph(
+        &api,
+        &root,
+        json!({ "nombre": "Ana", "correo": "anna@correo.co" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ph}");
+    let id = ph["id"].as_str().expect("id");
+    let en_plataforma = format!("/api/v1/plataforma/entidades/{id}/usuarios");
+    let (_, usuarios) = api
+        .pedir(Method::GET, &en_plataforma, Some(&root), None)
+        .await;
+    let cuenta = usuarios["datos"][0]["cuenta_id"].as_str().expect("cuenta");
+    let codigo_anterior = api.codigo_en_correo("anna@correo.co").await;
+
+    // La plataforma corrige el correo mal escrito de quien aún no define su contraseña.
+    let (s, editado) = api
+        .pedir(
+            Method::PATCH,
+            &format!("{en_plataforma}/{cuenta}"),
+            Some(&root),
+            Some(json!({ "correo": "ana@correo.co", "documento": "52123456" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{editado}");
+    assert_eq!(editado["correo"], "ana@correo.co");
+    assert_eq!(editado["documento"], "52123456");
+    let (s, _) = api
+        .pedir(
+            Method::POST,
+            "/api/v1/auth/contrasena/restablecer",
+            None,
+            Some(
+                json!({ "correo": "ana@correo.co", "codigo": codigo_anterior,
+                         "contrasena_nueva": comun::CONTRASENA }),
+            ),
+        )
+        .await;
+    assert_ne!(s, StatusCode::NO_CONTENT, "el código anterior ya no sirve");
+    api.definir_contrasena("ana@correo.co").await;
+    let ana = api.token("ana@correo.co").await;
+
+    // Ya definida la contraseña, la entidad no cambia el correo; el nombre y el teléfono sí.
+    let entidad = format!("/api/v1/entidades/{id}");
+    let ruta = format!("{entidad}/usuarios/{cuenta}");
+    let (s, v) = api
+        .pedir(
+            Method::PATCH,
+            &ruta,
+            Some(&ana),
+            Some(json!({ "correo": "otra@correo.co" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let (s, v) = api
+        .pedir(
+            Method::PATCH,
+            &ruta,
+            Some(&ana),
+            Some(json!({ "nombre": "Ana María", "telefono": "573001234567" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["nombre"], "Ana María");
+    assert_eq!(v["telefono"], "573001234567");
+
+    // La plataforma sí: la persona entra con el correo nuevo y su contraseña de siempre.
+    let (s, v) = api
+        .pedir(
+            Method::PATCH,
+            &format!("{en_plataforma}/{cuenta}"),
+            Some(&root),
+            Some(json!({ "correo": "ana.maria@correo.co" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    api.token("ana.maria@correo.co").await;
+    let avisados: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE destino IN ('ana@correo.co', 'ana.maria@correo.co')
+           AND payload->>'asunto' LIKE '%correo de su cuenta%'",
+    )
+    .fetch_one(&api.duenio)
+    .await
+    .expect("avisos");
+    assert_eq!(avisados, 2);
+
+    // Con rol en otra entidad, su nombre ya no lo cambia el administrador de esta.
+    let contador = rol_id(&api, &entidad, &ana, "contador").await;
+    let (s, luis) = api
+        .pedir(
+            Method::POST,
+            &format!("{entidad}/usuarios"),
+            Some(&ana),
+            Some(json!({ "nombre": "Luis", "correo": "luis@correo.co", "rol_id": contador })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{luis}");
+    let (s, otra) = alta_ph(
+        &api,
+        &root,
+        json!({ "nombre": "Luis", "correo": "luis@correo.co" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{otra}");
+    let ruta_luis = format!(
+        "{entidad}/usuarios/{}",
+        luis["cuenta_id"].as_str().expect("id")
+    );
+    let (s, v) = api.pedir(Method::GET, &ruta_luis, Some(&ana), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["puede_cambiar_nombre"], false);
+    assert_eq!(v["puede_cambiar_correo"], false);
+    let (s, v) = api
+        .pedir(
+            Method::PATCH,
+            &ruta_luis,
+            Some(&ana),
+            Some(json!({ "nombre": "Otro" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}

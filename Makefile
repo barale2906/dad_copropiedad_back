@@ -14,7 +14,7 @@ CARGO   := cargo
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help herramientas env setup \
+.PHONY: help herramientas env setup iniciar \
 	    up down reiniciar-bd ps logs psql \
 	    api gateway dev superusuario \
 	    check fmt fmt-check lint test test-rapido cov verificar doc doc-items doc-abrir openapi guia-endpoints \
@@ -40,7 +40,24 @@ env: ## Crea .env a partir de .env.example (no sobrescribe uno existente)
 	else cp .env.example .env && echo ".env creado desde .env.example"; fi
 
 setup: env up migrar ## Primer arranque: .env + contenedores + migraciones
-	@echo "Listo. Ejecuta 'make api' y/o 'make gateway'."
+	@echo "Listo. Ejecuta 'make iniciar' (API y gateway juntos)."
+
+# Se compila antes para que las dos salidas no se mezclen durante la compilación. En Unix `cargo run`
+# se reemplaza por el binario, así que `kill` llega directo a la API y al gateway.
+iniciar: env up migrar ## Inicia todo en una terminal: contenedores, migraciones, API y gateway (Ctrl+C detiene ambos)
+	@for p in $(or $(APP_PORT),8080) $(or $(GATEWAY_PORT),8081); do \
+	    if (exec 3<>/dev/tcp/127.0.0.1/$$p) 2>/dev/null; then \
+	        echo "El puerto $$p ya está en uso (¿quedó otro 'make api' o 'make gateway' corriendo?):"; \
+	        ss -ltnp "sport = :$$p"; exit 1; \
+	    fi; \
+	done
+	$(CARGO) build -p api --bin dad_copropiedad_api
+	$(CARGO) build -p gateway --bin dad_copropiedad_gateway
+	@trap 'kill $$(jobs -p) 2>/dev/null; wait' EXIT; \
+	trap 'exit 0' INT TERM; \
+	$(CARGO) api & \
+	$(CARGO) gateway & \
+	wait -n
 
 ##@ Contenedores (PostgreSQL 18 + Mailpit)
 up: ## Levanta los contenedores y espera a que estén sanos

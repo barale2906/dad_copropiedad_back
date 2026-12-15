@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT editar_cuenta_de_entidad($1, $2, $3, $4, $5) AS \"resultado!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resultado!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aed956ba0bccd136a1f4e1ca7eb21dbcc426c1a2076578c0bab576183e2014d8"
+}

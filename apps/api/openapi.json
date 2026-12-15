@@ -2093,6 +2093,190 @@
         ]
       }
     },
+    "/api/v1/plataforma/entidades/{entidad_id}/usuarios/{cuenta_id}": {
+      "get": {
+        "tags": [
+          "plataforma"
+        ],
+        "summary": "Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él.",
+        "operationId": "plataforma_consultar_usuario",
+        "parameters": [
+          {
+            "name": "entidad_id",
+            "in": "path",
+            "description": "Entidad (PH, empresa o la plataforma)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuenta_id",
+            "in": "path",
+            "description": "Cuenta del usuario",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usuario",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDetalleRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `plataforma.entidades.usuarios` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No es usuario de la entidad",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "plataforma"
+        ],
+        "summary": "Edita un usuario de la entidad. La plataforma sí cambia el nombre y el correo de una cuenta que\nsirve en varias entidades, y el correo aunque ya haya definido su contraseña (la conserva y se\navisa al correo anterior y al nuevo); nunca los de una cuenta de la plataforma.",
+        "operationId": "plataforma_editar_usuario",
+        "parameters": [
+          {
+            "name": "entidad_id",
+            "in": "path",
+            "description": "Entidad (PH, empresa o la plataforma)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuenta_id",
+            "in": "path",
+            "description": "Cuenta del usuario",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiosUsuarioPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Usuario editado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDetalleRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `plataforma.entidades.usuarios` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No es usuario de la entidad",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cuenta de la plataforma, correo de otra cuenta o documento de otra persona (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/plataforma/reclamaciones": {
       "get": {
         "tags": [
@@ -40969,6 +41153,190 @@
         ]
       }
     },
+    "/api/v1/entidades/{entidad_id}/usuarios/{cuenta_id}": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él.",
+        "operationId": "roles_consultar_usuario",
+        "parameters": [
+          {
+            "name": "entidad_id",
+            "in": "path",
+            "description": "Entidad (en una PH, el id de la copropiedad)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuenta_id",
+            "in": "path",
+            "description": "Cuenta del usuario",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usuario",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDetalleRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `roles.asignar` o el usuario tiene permisos que usted no (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta no es usuario de la entidad",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Edita un usuario: teléfono y documento; nombre si la cuenta es solo de esta entidad (o es la\npropia); correo solo mientras no haya definido su contraseña (se le envía un código nuevo).",
+        "operationId": "roles_editar_usuario",
+        "parameters": [
+          {
+            "name": "entidad_id",
+            "in": "path",
+            "description": "Entidad (en una PH, el id de la copropiedad)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuenta_id",
+            "in": "path",
+            "description": "Cuenta del usuario",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiosUsuarioPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Usuario editado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDetalleRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `roles.asignar` o el usuario tiene permisos que usted no (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta no es usuario de la entidad",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La cuenta también se usa fuera de la entidad, el correo es de otra cuenta o el documento de otra persona (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos o cambio de correo de quien ya definió su contraseña (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/entidades/{entidad_id}/usuarios/importaciones/plantilla": {
       "get": {
         "tags": [
@@ -61040,6 +61408,41 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CambiosUsuarioPeticion": {
+        "type": "object",
+        "description": "Cambios a un usuario; lo que no venga no cambia.",
+        "properties": {
+          "nombre": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Ana Pérez"
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Con la contraseña ya definida, solo desde la plataforma.",
+            "example": "ana@correo.co"
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "573001234567"
+          },
+          "documento": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "52123456"
           }
         }
       },
@@ -89028,6 +89431,54 @@
             ],
             "format": "uuid",
             "description": "`null` si ya tenía ese rol vigente."
+          }
+        }
+      },
+      "UsuarioDetalleRespuesta": {
+        "type": "object",
+        "description": "Usuario de la entidad con sus datos de contacto y lo que se puede cambiar de él.",
+        "required": [
+          "cuenta_id",
+          "nombre",
+          "contrasena_pendiente",
+          "puede_cambiar_nombre",
+          "puede_cambiar_correo"
+        ],
+        "properties": {
+          "cuenta_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contrasena_pendiente": {
+            "type": "boolean",
+            "description": "Aún no definió su contraseña."
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "documento": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "puede_cambiar_nombre": {
+            "type": "boolean"
+          },
+          "puede_cambiar_correo": {
+            "type": "boolean"
           }
         }
       },

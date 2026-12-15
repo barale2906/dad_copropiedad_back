@@ -11,7 +11,7 @@ use application::{
     casos_uso::{
         plataforma::{self as uc, contexto_gestion_usuarios},
         roles::{self as uc_roles, SolicitudAsignacion},
-        usuarios::{self as uc_usuarios, NuevoUsuario},
+        usuarios::{self as uc_usuarios, Gestor, NuevoUsuario},
     },
     puertos::{
         RelojSistema,
@@ -39,8 +39,8 @@ use crate::{
         plataforma::{EstadoCopropiedadPeticion, EstadoCopropiedadRespuesta},
         roles::{AsignacionPeticion, AsignacionRespuesta, FiltroAsignaciones, RolRespuesta},
         usuarios::{
-            FiltroUsuariosParametros, NuevoUsuarioPeticion, UsuarioCreadoRespuesta,
-            UsuarioRespuesta,
+            CambiosUsuarioPeticion, FiltroUsuariosParametros, NuevoUsuarioPeticion,
+            UsuarioCreadoRespuesta, UsuarioDetalleRespuesta, UsuarioRespuesta,
         },
     },
     sesion::OperadorPlataforma,
@@ -59,6 +59,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(revocar))
         .routes(routes!(usuarios, crear_usuario))
         .routes(routes!(reenviar_codigo))
+        .routes(routes!(consultar_usuario, editar_usuario))
 }
 
 const PARAM_ENTIDAD: &str = "Entidad (PH, empresa o la plataforma)";
@@ -491,4 +492,77 @@ pub async fn reenviar_codigo(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él.
+#[utoipa::path(
+    get,
+    path = "/entidades/{entidad_id}/usuarios/{cuenta_id}",
+    tag = ETIQUETA_PLATAFORMA,
+    security(("bearer" = [])),
+    params(
+        ("entidad_id" = Uuid, Path, description = PARAM_ENTIDAD),
+        ("cuenta_id" = Uuid, Path, description = "Cuenta del usuario"),
+    ),
+    responses(
+        (status = OK, description = "Usuario", body = UsuarioDetalleRespuesta),
+        (status = FORBIDDEN, description = "Sin `plataforma.entidades.usuarios` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No es usuario de la entidad", body = ErrorRespuesta),
+    )
+)]
+pub async fn consultar_usuario(
+    State(state): State<AppState>,
+    OperadorPlataforma(op): OperadorPlataforma,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<UsuarioDetalleRespuesta>> {
+    let ctx = gestion(&state, &op, ruta.0).await?;
+    let detalle = uc_usuarios::consultar_usuario(
+        &state.unidad,
+        &RelojSistema,
+        &ctx,
+        Gestor::Plataforma,
+        CuentaId::from_uuid(ruta.1),
+    )
+    .await?;
+    Ok(Json(detalle.into()))
+}
+
+/// Edita un usuario de la entidad. La plataforma sí cambia el nombre y el correo de una cuenta que
+/// sirve en varias entidades, y el correo aunque ya haya definido su contraseña (la conserva y se
+/// avisa al correo anterior y al nuevo); nunca los de una cuenta de la plataforma.
+#[utoipa::path(
+    patch,
+    path = "/entidades/{entidad_id}/usuarios/{cuenta_id}",
+    tag = ETIQUETA_PLATAFORMA,
+    security(("bearer" = [])),
+    params(
+        ("entidad_id" = Uuid, Path, description = PARAM_ENTIDAD),
+        ("cuenta_id" = Uuid, Path, description = "Cuenta del usuario"),
+    ),
+    request_body = CambiosUsuarioPeticion,
+    responses(
+        (status = OK, description = "Usuario editado", body = UsuarioDetalleRespuesta),
+        (status = FORBIDDEN, description = "Sin `plataforma.entidades.usuarios` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No es usuario de la entidad", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Cuenta de la plataforma, correo de otra cuenta o documento de otra persona (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Datos inválidos (`validacion`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn editar_usuario(
+    State(state): State<AppState>,
+    OperadorPlataforma(op): OperadorPlataforma,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<CambiosUsuarioPeticion>,
+) -> ApiResult<Json<UsuarioDetalleRespuesta>> {
+    let ctx = gestion(&state, &op, ruta.0).await?;
+    let detalle = uc_usuarios::editar_usuario(
+        &state.unidad,
+        &RelojSistema,
+        &ctx,
+        Gestor::Plataforma,
+        CuentaId::from_uuid(ruta.1),
+        p.validar()?,
+    )
+    .await?;
+    Ok(Json(detalle.into()))
 }

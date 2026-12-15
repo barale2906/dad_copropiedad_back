@@ -23,6 +23,15 @@ description: Procedimiento para diseñar e implementar una funcionalidad nueva (
 5. **Documentación** (AGENTS.md §7): `///` en todo lo público, `#[utoipa::path]` y `ToSchema` en cada
    endpoint y DTO, ADR en `docs/adr/` si es una decisión de arquitectura.
 6. **Tecnología nueva:** si agregaste una dependencia o un servicio, actualiza AGENTS.md §4 y pasa `make deny`.
-7. **Verificación:** `make verificar` y `make doc` deben pasar; si cambiaron consultas, `make sqlx-prepare`.
-8. **Cierre:** recorre la definición de terminado (AGENTS.md §11) e informa qué se reutilizó, qué
-   pruebas se agregaron y cómo se verificó.
+7. **Guía de pruebas y despliegue (obligatorio revisar).** Pregunta: ¿el cambio altera cómo se
+   levanta, se entra o se despliega el software? Si toca **comandos o targets de `Makefile`,
+   variables de entorno (`.env.example`, `config.rs`), puertos, `docker-compose*.yml`,
+   `Dockerfile`, el CI/imagen, migraciones o su orden, el primer acceso (superusuario, segundo
+   factor, registro), los módulos habilitables o el flujo de alta de una copropiedad**, actualiza
+   [`docs/guia-pruebas-y-despliegue.md`](../../../docs/guia-pruebas-y-despliegue.md) en el mismo
+   commit (y `docs/despliegue.md` si cambia el detalle de operación). Si no afecta, dilo en el
+   cierre («guía: sin cambios»). Si el cambio exige algo nuevo al cliente web (otra variable de
+   `config.json`, otro origen CORS), anótalo en la guía y avisa para actualizar el repo del front.
+8. **Verificación:** `make verificar` y `make doc` deben pasar; si cambiaron consultas, `make sqlx-prepare`.
+9. **Cierre:** recorre la definición de terminado (AGENTS.md §11) e informa qué se reutilizó, qué
+   pruebas se agregaron, cómo se verificó y si la guía de pruebas y despliegue se actualizó.

@@ -822,6 +822,16 @@ memoria y el de renovación en almacenamiento seguro; en Flutter, en el almacén
   `POST /auth/contrasena/restablecer` (la misma de «olvidé mi contraseña»). Mientras tanto no
   puede iniciar sesión. Reenviar: `POST /entidades/{id}/usuarios/{cuenta_id}/codigo-contrasena`;
   `GET /entidades/{id}/usuarios` muestra `contrasena_pendiente` y sus roles.
+- **Editar**: `GET /entidades/{id}/usuarios/{cuenta_id}` da teléfono, documento y qué se puede
+  cambiar (`puede_cambiar_nombre`, `puede_cambiar_correo`); `PATCH` en la misma ruta cambia solo
+  lo que venga (`roles.asignar`, y no se edita a quien tiene permisos que uno no). El teléfono y
+  el documento son de la persona de la entidad. El nombre y el correo son de la cuenta: quien
+  administra la entidad no los cambia si la cuenta también sirve en otra entidad (409), la
+  plataforma sí (`/plataforma/entidades/{id}/usuarios/{cuenta_id}`), y una cuenta de la plataforma
+  solo la renombra su dueño. El correo, quien administra la entidad solo lo cambia mientras
+  `contrasena_pendiente` (se envía un código nuevo a la dirección corregida); la plataforma
+  también después: la persona conserva su contraseña y se avisa al correo anterior y al nuevo.
+  En ambos casos los códigos enviados antes dejan de servir.
 - **Carga masiva** por entidad: `GET …/usuarios/importaciones/plantilla` (CSV con `nombre`,
   `correo`, `rol` (código) y opcionales `usuario`, `telefono`, `documento`) →
   `POST …/usuarios/importaciones?nombre=archivo.csv` (cuerpo crudo; vista previa con errores por

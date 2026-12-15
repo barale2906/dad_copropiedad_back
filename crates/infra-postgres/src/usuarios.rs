@@ -6,7 +6,8 @@ use application::{
     puertos::{
         copropiedades::Persona,
         usuarios::{
-            CuentaResuelta, CuentaSolicitada, FiltroUsuarios, RepositorioUsuarios, UsuarioEntidad,
+            CambiosCuenta, CuentaEditada, CuentaResuelta, CuentaSolicitada, FiltroUsuarios,
+            RepositorioUsuarios, UsoExterno, UsuarioEntidad,
         },
     },
 };
@@ -176,6 +177,53 @@ impl RepositorioUsuarios for TransaccionPg {
             .await?
             .into_iter()
             .next())
+    }
+
+    async fn uso_externo(
+        &mut self,
+        cuenta: CuentaId,
+        ahora: DateTime<Utc>,
+    ) -> AppResult<Option<UsoExterno>> {
+        Ok(sqlx::query!(
+            r#"SELECT en_otras_entidades AS "en_otras_entidades!", de_plataforma AS "de_plataforma!"
+               FROM uso_externo_de_cuenta($1, $2)"#,
+            cuenta.as_uuid(),
+            ahora,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| UsoExterno {
+            en_otras_entidades: f.en_otras_entidades,
+            de_plataforma: f.de_plataforma,
+        }))
+    }
+
+    async fn editar_cuenta(
+        &mut self,
+        cuenta: CuentaId,
+        cambios: &CambiosCuenta,
+        ahora: DateTime<Utc>,
+    ) -> AppResult<CuentaEditada> {
+        let resultado = sqlx::query_scalar!(
+            r#"SELECT editar_cuenta_de_entidad($1, $2, $3, $4, $5) AS "resultado!""#,
+            cuenta.as_uuid(),
+            cambios.nombre_mostrar.as_deref(),
+            cambios.correo.as_ref().map(DireccionCorreo::as_str),
+            cambios.correo_con_contrasena,
+            ahora,
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(|e| error_escritura(e, "el correo se acaba de registrar", "cuenta"))?;
+        match resultado.as_str() {
+            "editada" => Ok(CuentaEditada::Editada),
+            "correo_ocupado" => Ok(CuentaEditada::CorreoOcupado),
+            "no_aplica" => Ok(CuentaEditada::NoAplica),
+            otro => Err(AppError::Infraestructura(
+                format!("resultado inesperado de editar_cuenta_de_entidad: {otro}").into(),
+            )),
+        }
     }
 
     async fn persona_por_cuenta(&mut self, cuenta: CuentaId) -> AppResult<Option<Persona>> {

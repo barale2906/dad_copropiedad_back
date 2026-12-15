@@ -63,6 +63,34 @@ pub struct FiltroUsuarios {
     pub texto: Option<String>,
 }
 
+/// Uso de una cuenta fuera de la entidad de la transacción.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsoExterno {
+    /// Tiene roles en otras entidades o es miembro de una organización.
+    pub en_otras_entidades: bool,
+    /// Tiene un rol de plataforma.
+    pub de_plataforma: bool,
+}
+
+/// Datos de la cuenta que se cambian; `None` = no cambiar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CambiosCuenta {
+    pub nombre_mostrar: Option<String>,
+    pub correo: Option<DireccionCorreo>,
+    /// Permite cambiar el correo aunque la contraseña ya esté definida (solo la plataforma).
+    pub correo_con_contrasena: bool,
+}
+
+/// Qué pasó al editar la cuenta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CuentaEditada {
+    Editada,
+    /// El correo pedido ya es de otra cuenta.
+    CorreoOcupado,
+    /// La cuenta no está activa, no tiene rol en la entidad o su correo no se puede cambiar.
+    NoAplica,
+}
+
 /// Usuarios de la entidad de la transacción.
 pub trait RepositorioUsuarios: Send {
     /// La cuenta activa con ese correo, o una nueva con la contraseña pendiente.
@@ -96,6 +124,22 @@ pub trait RepositorioUsuarios: Send {
         cuenta: CuentaId,
         ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<Option<UsuarioEntidad>>> + Send;
+
+    /// Uso de la cuenta fuera de la entidad; `None` si no tiene roles en ella.
+    fn uso_externo(
+        &mut self,
+        cuenta: CuentaId,
+        ahora: DateTime<Utc>,
+    ) -> impl Future<Output = AppResult<Option<UsoExterno>>> + Send;
+
+    /// Cambia el nombre o el correo de una cuenta con rol en la entidad. Al cambiar el correo,
+    /// los códigos enviados al anterior dejan de servir.
+    fn editar_cuenta(
+        &mut self,
+        cuenta: CuentaId,
+        cambios: &CambiosCuenta,
+        ahora: DateTime<Utc>,
+    ) -> impl Future<Output = AppResult<CuentaEditada>> + Send;
 
     /// Persona de la entidad vinculada a la cuenta, si existe.
     fn persona_por_cuenta(

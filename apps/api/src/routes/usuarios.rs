@@ -6,8 +6,8 @@
 use application::casos_uso::{
     plataforma::{self as uc_plataforma, AdministradorAlta, CuentaConsultada},
     usuarios::{
-        self as uc, FilaUsuarioPrevia, NuevoUsuario, NuevoUsuarioPlataforma, UsuarioCreado,
-        VistaPreviaUsuarios,
+        self as uc, CambiosUsuario, DetalleUsuarioEntidad, FilaUsuarioPrevia, Gestor, NuevoUsuario,
+        NuevoUsuarioPlataforma, UsuarioCreado, VistaPreviaUsuarios,
     },
 };
 use application::puertos::{
@@ -53,6 +53,7 @@ pub fn rutas_entidad() -> OpenApiRouter<AppState> {
         .layer(DefaultBodyLimit::max(limite))
         .routes(routes!(listar, crear))
         .routes(routes!(reenviar_codigo))
+        .routes(routes!(consultar_usuario, editar_usuario))
         .routes(routes!(plantilla))
         .routes(routes!(confirmar_importacion))
 }
@@ -122,6 +123,69 @@ pub struct NuevoUsuarioPeticion {
     /// Si coincide con una persona del censo, se vincula esa persona.
     #[schema(example = "52123456")]
     pub documento: Option<String>,
+}
+
+/// Cambios a un usuario; lo que no venga no cambia.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CambiosUsuarioPeticion {
+    #[schema(example = "Ana Pérez")]
+    pub nombre: Option<String>,
+    /// Con la contraseña ya definida, solo desde la plataforma.
+    #[schema(example = "ana@correo.co")]
+    pub correo: Option<String>,
+    #[schema(example = "573001234567")]
+    pub telefono: Option<String>,
+    #[schema(example = "52123456")]
+    pub documento: Option<String>,
+}
+
+impl CambiosUsuarioPeticion {
+    /// Los cambios como tipos del dominio.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError`] si el correo, el teléfono o el documento no son válidos.
+    pub fn validar(self) -> ApiResult<CambiosUsuario> {
+        Ok(CambiosUsuario {
+            nombre: self.nombre,
+            correo: self
+                .correo
+                .as_deref()
+                .map(DireccionCorreo::new)
+                .transpose()?,
+            telefono: self.telefono.as_deref().map(Telefono::new).transpose()?,
+            documento: self.documento.as_deref().map(Documento::new).transpose()?,
+        })
+    }
+}
+
+/// Usuario de la entidad con sus datos de contacto y lo que se puede cambiar de él.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UsuarioDetalleRespuesta {
+    pub cuenta_id: Uuid,
+    pub nombre: String,
+    pub correo: Option<String>,
+    /// Aún no definió su contraseña.
+    pub contrasena_pendiente: bool,
+    pub telefono: Option<String>,
+    pub documento: Option<String>,
+    pub puede_cambiar_nombre: bool,
+    pub puede_cambiar_correo: bool,
+}
+
+impl From<DetalleUsuarioEntidad> for UsuarioDetalleRespuesta {
+    fn from(d: DetalleUsuarioEntidad) -> Self {
+        Self {
+            cuenta_id: d.usuario.id.as_uuid(),
+            nombre: d.usuario.nombre_mostrar,
+            correo: d.usuario.correo.map(|c| c.as_str().to_owned()),
+            contrasena_pendiente: d.usuario.contrasena_pendiente,
+            telefono: d.telefono.map(|t| t.as_str().to_owned()),
+            documento: d.documento.map(|x| x.as_str().to_owned()),
+            puede_cambiar_nombre: d.puede_cambiar_nombre,
+            puede_cambiar_correo: d.puede_cambiar_correo,
+        }
+    }
 }
 
 /// Usuario creado o activado en la entidad.
@@ -350,6 +414,76 @@ pub async fn crear(
     };
     let creado = uc::crear_usuario(&state.unidad, &RelojSistema, &en.ctx, nuevo).await?;
     Ok((StatusCode::CREATED, Json(creado.into())))
+}
+
+/// Un usuario de la entidad con su teléfono, documento y lo que se puede cambiar de él.
+#[utoipa::path(
+    get,
+    path = "/usuarios/{cuenta_id}",
+    tag = ETIQUETA_ROLES,
+    security(("bearer" = [])),
+    params(
+        ("entidad_id" = Uuid, Path, description = "Entidad (en una PH, el id de la copropiedad)"),
+        ("cuenta_id" = Uuid, Path, description = "Cuenta del usuario"),
+    ),
+    responses(
+        (status = OK, description = "Usuario", body = UsuarioDetalleRespuesta),
+        (status = FORBIDDEN, description = "Sin `roles.asignar` o el usuario tiene permisos que usted no (`sin_permiso`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "La cuenta no es usuario de la entidad", body = ErrorRespuesta),
+    )
+)]
+pub async fn consultar_usuario(
+    State(state): State<AppState>,
+    en: EnEntidad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<UsuarioDetalleRespuesta>> {
+    let detalle = uc::consultar_usuario(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        Gestor::Entidad,
+        CuentaId::from_uuid(ruta.1),
+    )
+    .await?;
+    Ok(Json(detalle.into()))
+}
+
+/// Edita un usuario: teléfono y documento; nombre si la cuenta es solo de esta entidad (o es la
+/// propia); correo solo mientras no haya definido su contraseña (se le envía un código nuevo).
+#[utoipa::path(
+    patch,
+    path = "/usuarios/{cuenta_id}",
+    tag = ETIQUETA_ROLES,
+    security(("bearer" = [])),
+    params(
+        ("entidad_id" = Uuid, Path, description = "Entidad (en una PH, el id de la copropiedad)"),
+        ("cuenta_id" = Uuid, Path, description = "Cuenta del usuario"),
+    ),
+    request_body = CambiosUsuarioPeticion,
+    responses(
+        (status = OK, description = "Usuario editado", body = UsuarioDetalleRespuesta),
+        (status = FORBIDDEN, description = "Sin `roles.asignar` o el usuario tiene permisos que usted no (`sin_permiso`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "La cuenta no es usuario de la entidad", body = ErrorRespuesta),
+        (status = CONFLICT, description = "La cuenta también se usa fuera de la entidad, el correo es de otra cuenta o el documento de otra persona (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Datos inválidos o cambio de correo de quien ya definió su contraseña (`validacion`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn editar_usuario(
+    State(state): State<AppState>,
+    en: EnEntidad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<CambiosUsuarioPeticion>,
+) -> ApiResult<Json<UsuarioDetalleRespuesta>> {
+    let detalle = uc::editar_usuario(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        Gestor::Entidad,
+        CuentaId::from_uuid(ruta.1),
+        p.validar()?,
+    )
+    .await?;
+    Ok(Json(detalle.into()))
 }
 
 /// Reenvía el código para definir la contraseña a un usuario que aún no la define.
