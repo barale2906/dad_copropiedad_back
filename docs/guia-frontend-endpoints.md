@@ -4,7 +4,7 @@
 > Ante cualquier diferencia manda el contrato. Las convenciones (sesión, errores,
 > paginación, archivos…) están en [guia-frontend.md](guia-frontend.md).
 
-706 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
+716 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
 operación según su respuesta 403; en cursiva, la regla cuando no es un permiso (ser el
 titular, la papeleta, el enlace firmado…); vacío = basta la sesión o la credencial.
 **Errores propios**: además de 401 y 404, que imponen la sesión y la entidad. 🔓 = sin
@@ -19,7 +19,7 @@ sesión de persona.
 - [roles](#roles) (16): Roles, permisos y asignaciones
 - [organizaciones](#organizaciones) (9): Organizaciones compartidas y contratos de servicio
 - [copropiedad](#copropiedad) (7): Ficha de la copropiedad: datos legales, cargos vigentes, advertencias y puntos de atención
-- [bienes_privados](#bienes-privados) (16): Agrupaciones, bienes privados, anexos, usos exclusivos y titulares
+- [bienes_privados](#bienes-privados) (17): Agrupaciones, bienes privados, anexos, usos exclusivos y titulares
 - [coeficientes](#coeficientes) (6): Cuadros de coeficientes versionados (suma exacta = 1)
 - [censo](#censo) (23): Censo: residentes, vehículos, mascotas, personas, autoservicio con aprobación y libros (art. 51)
 - [reservas](#reservas) (31): Bienes comunes, reservas, citas con la administración, parqueaderos y sorteos (módulo `bienes_comunes`)
@@ -28,7 +28,7 @@ sesión de persona.
 - [comunicados](#comunicados) (10): Comunicados de la administración: audiencia (toda la PH, propietarios, residentes, torres, bienes o roles), finalidad (Ley 1581), envío inmediato o programado por push, correo y WhatsApp (solo los importantes y a quien no tiene la app), cartelera con lectura y «Enterado» (módulo `gestion_administrativa`)
 - [directorio](#directorio) (23): Directorio de comercios y servicios que alcanzan a la copropiedad (por cercanía, municipio o todo el país), con reseñas anónimas de residentes y propietarios; y, en `/plataforma/publicidad`, el catálogo de categorías, los anunciantes, sus fichas y la moderación (plan 08)
 - [mantenimiento](#mantenimiento) (22): Inventario de activos con hoja de vida, planes preventivos, órdenes de trabajo y obligaciones periódicas (módulo `gestion_administrativa`)
-- [importaciones](#importaciones) (7): Importación masiva desde CSV/XLSX con vista previa
+- [importaciones](#importaciones) (16): Importación masiva desde CSV/XLSX con vista previa
 - [asambleas](#asambleas) (52): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
 - [acceso](#acceso) (52): Control de acceso (plan 05): visitas con aviso al primer respondiente y escalamiento (2 min a todos los residentes, 5 min llamada), pre-autorizaciones con QR firmado, correspondencia con avisos cada 24 h y entrega con firma o foto, minuta, bitácora, credenciales, autorizaciones, biometría con consentimiento y la API de los puentes (`/api/v1/puentes`)
 - [proteccion_datos](#proteccion-datos) (13): Protección de datos personales (Ley 1581 de 2012): política de tratamiento versionada, autorizaciones por finalidad, consultas y reclamos del titular con plazos en días hábiles y prórroga, «mis datos»
@@ -167,6 +167,7 @@ Agrupaciones, bienes privados, anexos, usos exclusivos y titulares
 | PUT | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/principal` | Vincula un parqueadero, depósito o bodega con folio propio a su bien principal (conserva su coeficiente propio). | `bienes_privados.editar` | `VinculoPeticion` | 200 `BienPrivadoRespuesta` | 403, 422 |
 | POST | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/usos-exclusivos` | Asigna un bien común en uso exclusivo (art. 22) al bien privado. No tiene coeficiente. | `bienes_privados.editar` | `NuevoUsoPeticion` | 201 `UsoExclusivoRespuesta` | 403, 409 |
 | DELETE | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/usos-exclusivos/{uso_id}` | Termina una asignación de uso exclusivo (desde ahora; queda en el historial). | `bienes_privados.editar` |  | 204  | 403 |
+| GET | `/copropiedades/{copropiedad_id}/titulares` | Titulares vigentes de **todos** los bienes privados, con nombre, teléfono y correo, para identificarlos y buscarlos por su propietario. El representante de cada bien va primero. | `titulares.ver` |  | 200 `[ContactoTitularRespuesta]` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/titulares` | Historial de titulares del bien privado (vigentes primero). | `titulares.ver` |  | 200 `[TitularRespuesta]` | 403 |
 | POST | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/titulares` | Registra los titulares de un bien privado que aún no tiene. Los que tienen cuenta reciben el rol `propietario`. | `titulares.editar` | `TitularesPeticion` | 201 `[TitularidadRespuesta]` | 403, 409, 422 |
 | POST | `/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/transferencias` | Transfiere el bien privado (venta, sucesión): termina a los titulares vigentes —y su rol `propietario`— y registra a los nuevos en una sola transacción. | `titulares.editar` | `TitularesPeticion` | 201 `[TitularidadRespuesta]` | 403, 409, 422 |
@@ -373,6 +374,15 @@ Importación masiva desde CSV/XLSX con vista previa
 | Método | Ruta | Qué hace | Permiso | Cuerpo | Respuesta | Errores propios |
 |---|---|---|---|---|---|---|
 | POST | `/copropiedades/{copropiedad_id}/importaciones/bienes-privados` | Sube y valida una planilla de bienes privados (CSV o XLSX). No aplica nada: devuelve la vista previa con los errores por fila. El tipo se detecta por el contenido. | `importaciones.ejecutar` | `application/octet-stream` | 201 `VistaPreviaRespuesta` | 403, 422 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/censo` | Sube y valida una planilla del censo (CSV o XLSX): **una fila por persona y bien privado** que ya existe, con `propietario` y `residente` en `si`/`no`, la `calidad` de quien reside y una sola persona `principal` por bien. No aplica nada: devuelve la vista previa. | `importaciones.ejecutar` | `application/octet-stream` | 201 `VistaPreviaCensoRespuesta` | 403, 422 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/mascotas` | Sube y valida una planilla de mascotas (CSV o XLSX): **una fila por mascota**. El bien se ubica igual que en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega. | `importaciones.ejecutar` | `application/octet-stream` | 201 `VistaPreviaMascotasRespuesta` | 403, 422 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/vehiculos` | Sube y valida una planilla de vehículos (CSV o XLSX): **una fila por vehículo**. El bien se ubica igual que en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega. | `importaciones.ejecutar` | `application/octet-stream` | 201 `VistaPreviaVehiculosRespuesta` | 403, 422 |
+| GET | `/copropiedades/{copropiedad_id}/importaciones/censo/plantilla` | Plantilla XLSX del censo: la hoja para llenar, con el código en una lista desplegable, la hoja «Códigos» con los bienes privados de la copropiedad y la de instrucciones. | `importaciones.ejecutar` |  | 200 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | 403 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/censo/{importacion_id}/confirmar` | Aplica una importación del censo validada, en una sola transacción. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403, 409 |
+| GET | `/copropiedades/{copropiedad_id}/importaciones/mascotas/plantilla` | Plantilla XLSX de mascotas, con la hoja de códigos de los bienes privados. | `importaciones.ejecutar` |  | 200 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | 403 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/mascotas/{importacion_id}/confirmar` | Aplica una importación de mascotas validada, en una sola transacción. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403, 409 |
+| GET | `/copropiedades/{copropiedad_id}/importaciones/vehiculos/plantilla` | Plantilla XLSX de vehículos, con la hoja de códigos de los bienes privados. | `importaciones.ejecutar` |  | 200 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | 403 |
+| POST | `/copropiedades/{copropiedad_id}/importaciones/vehiculos/{importacion_id}/confirmar` | Aplica una importación de vehículos validada, en una sola transacción. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403, 409 |
 | GET | `/copropiedades/{copropiedad_id}/importaciones/bienes-privados/plantilla` | Plantilla CSV de bienes privados con ejemplos (copropietarios en filas seguidas). | _No exige permisos: basta un rol en la copropiedad_ |  | 200 `text/csv` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}` | Una importación con sus errores y su resumen. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403 |
 | POST | `/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/confirmar` | Aplica una importación validada en una sola transacción: agrupaciones, bienes privados, propietarios (con su rol si tienen cuenta) y un cuadro **borrador** con los coeficientes. | `importaciones.ejecutar` |  | 200 `ImportacionRespuesta` | 403, 409 |

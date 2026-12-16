@@ -12,7 +12,9 @@ use application::{
     },
     puertos::{
         RelojSistema,
-        copropiedades::{Agrupacion, BienPrivado, FiltroBienes, Titularidad, UsoExclusivo},
+        copropiedades::{
+            Agrupacion, BienPrivado, ContactoTitular, FiltroBienes, Titularidad, UsoExclusivo,
+        },
     },
 };
 use axum::{extract::State, http::StatusCode};
@@ -48,6 +50,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(vincular))
         .routes(routes!(asignar_uso_exclusivo))
         .routes(routes!(terminar_uso_exclusivo))
+        .routes(routes!(contactos_titulares))
         .routes(routes!(listar_titulares, registrar_titulares))
         .routes(routes!(transferir))
         .routes(routes!(designar_representante))
@@ -479,7 +482,7 @@ pub struct CambiosBienPeticion {
     pub agrupacion_id: Option<Uuid>,
     #[schema(value_type = Option<String>)]
     pub numero: Option<NumeroBienPrivado>,
-    /// Código propio; si no viene y cambian número o agrupación, se recalcula.
+    /// Código nuevo; si no viene se conserva el actual (nunca se vuelve a calcular).
     #[schema(value_type = Option<String>)]
     pub codigo: Option<CodigoBienPrivado>,
     pub piso: Option<i16>,
@@ -744,6 +747,52 @@ pub async fn listar_titulares(
 ) -> ApiResult<Json<Vec<TitularRespuesta>>> {
     let lista =
         tit::listar_titulares(&state.unidad, &en.ctx, BienPrivadoId::from_uuid(ruta.1)).await?;
+    Ok(Json(lista.into_iter().map(Into::into).collect()))
+}
+
+/// Titular vigente de un bien con sus datos de contacto.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ContactoTitularRespuesta {
+    pub bien_privado_id: Uuid,
+    pub persona_id: Uuid,
+    pub nombre: String,
+    pub telefono: Option<String>,
+    pub correo: Option<String>,
+    /// Representa al bien ante la copropiedad.
+    pub es_representante: bool,
+}
+
+impl From<ContactoTitular> for ContactoTitularRespuesta {
+    fn from(c: ContactoTitular) -> Self {
+        Self {
+            bien_privado_id: c.bien_privado_id.as_uuid(),
+            persona_id: c.persona_id.as_uuid(),
+            nombre: c.nombre,
+            telefono: c.telefono.map(|x| x.as_str().to_owned()),
+            correo: c.correo.map(|x| x.as_str().to_owned()),
+            es_representante: c.es_representante,
+        }
+    }
+}
+
+/// Titulares vigentes de **todos** los bienes privados, con nombre, teléfono y correo, para
+/// identificarlos y buscarlos por su propietario. El representante de cada bien va primero.
+#[utoipa::path(
+    get,
+    path = "/titulares",
+    tag = ETIQUETA_BIENES_PRIVADOS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad")),
+    responses(
+        (status = OK, description = "Titulares vigentes", body = Vec<ContactoTitularRespuesta>),
+        (status = FORBIDDEN, description = "Sin `titulares.ver` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn contactos_titulares(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+) -> ApiResult<Json<Vec<ContactoTitularRespuesta>>> {
+    let lista = tit::listar_contactos(&state.unidad, &en.ctx).await?;
     Ok(Json(lista.into_iter().map(Into::into).collect()))
 }
 

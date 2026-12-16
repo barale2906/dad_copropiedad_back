@@ -131,7 +131,7 @@ sqlx migrate revert            # revertir la última
 | `crates/infra-correo` | Adaptador | Correo saliente por SMTP (lettre) |
 | `crates/infra-seguridad` | Adaptador | Contraseñas Argon2id y segundo factor TOTP |
 | `crates/infra-archivos` | Adaptador | Almacén de archivos en disco y enlaces de descarga firmados (S3 previsto, ADR 0003) |
-| `crates/infra-planillas` | Adaptador | Lectura de planillas CSV/XLSX para importaciones masivas (ADR 0006) |
+| `crates/infra-planillas` | Adaptador | Lectura de planillas CSV/XLSX para importaciones masivas (ADR 0006) y plantillas XLSX (ADR 0027) |
 | `crates/infra-push` | Adaptador | Notificaciones push de las apps Flutter con Firebase Cloud Messaging (ADR 0011) |
 | `crates/infra-facturacion` | Adaptador | Facturación electrónica: proveedor simulado, motor propio DIAN (ADR 0021) y lector UBL de facturas recibidas (ADR 0020) |
 | `crates/shared` | Transversal | Configuración, telemetría, apagado |

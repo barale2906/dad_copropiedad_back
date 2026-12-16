@@ -29,8 +29,8 @@ use crate::{
         titulares::{RefPersona, resolver_persona},
     },
     puertos::{
-        RegistroAuditoria, Reloj, RepositorioBienesPrivados, RepositorioPersonas, RepositorioRoles,
-        RepositorioTitulares, Transaccion, UnidadDeTrabajo,
+        RegistroAuditoria, Reloj, RepositorioAcceso, RepositorioBienesPrivados,
+        RepositorioPersonas, RepositorioRoles, RepositorioTitulares, Transaccion, UnidadDeTrabajo,
         censo::{
             CambioCenso, FilaLibroPropietarios, FilaLibroResidentes, Mascota, RepositorioCenso,
             Residencia, Vehiculo,
@@ -95,7 +95,7 @@ pub struct NuevaResidencia {
     pub contrato_archivo_id: Option<ArchivoId>,
 }
 
-async fn registrar_residencia_en<T>(
+pub(crate) async fn registrar_residencia_en<T>(
     tx: &mut T,
     reloj: &impl Reloj,
     ctx: &Contexto,
@@ -221,7 +221,8 @@ where
     Ok(r)
 }
 
-/// Termina una residencia y vence su rol derivado en la misma transacción.
+/// Termina una residencia y, en la misma transacción, vence su rol derivado y revoca las
+/// credenciales de acceso de la persona si no le queda otro vínculo.
 ///
 /// # Errors
 ///
@@ -234,7 +235,7 @@ pub async fn terminar_residencia<U>(
 ) -> AppResult<()>
 where
     U: UnidadDeTrabajo,
-    U::Transaccion: RepositorioCenso + RepositorioRoles + RegistroAuditoria,
+    U::Transaccion: RepositorioCenso + RepositorioRoles + RepositorioAcceso + RegistroAuditoria,
 {
     ctx.exigir(Permiso::CensoEditar)?;
     let ahora = reloj.ahora();
@@ -250,7 +251,12 @@ where
     let vencidos = tx
         .terminar_por_origen(OrigenAsignacion::Residencia, id.as_uuid(), ahora)
         .await?;
-    let detalle = DetalleAuditoria::vacio().con("roles_vencidos", vencidos)?;
+    let credenciales = tx
+        .revocar_credenciales_sin_vinculo(r.persona_id, r.bien_privado_id)
+        .await?;
+    let detalle = DetalleAuditoria::vacio()
+        .con("roles_vencidos", vencidos)?
+        .con("credenciales_revocadas", credenciales)?;
     tx.registrar(
         EventoAuditoria::ok(ACCION_TERMINAR_RESIDENCIA, "residencia", id.as_uuid())
             .con_detalle(detalle),
@@ -355,7 +361,7 @@ pub struct NuevoVehiculo {
     pub tarjeta_archivo_id: Option<ArchivoId>,
 }
 
-async fn registrar_vehiculo_en<T>(
+pub(crate) async fn registrar_vehiculo_en<T>(
     tx: &mut T,
     reloj: &impl Reloj,
     bien: BienPrivadoId,
@@ -432,7 +438,7 @@ pub async fn retirar_vehiculo<U>(
 ) -> AppResult<()>
 where
     U: UnidadDeTrabajo,
-    U::Transaccion: RepositorioCenso + RegistroAuditoria,
+    U::Transaccion: RepositorioCenso + RepositorioAcceso + RegistroAuditoria,
 {
     ctx.exigir(Permiso::CensoEditar)?;
     let mut tx = unidad.iniciar(ctx).await?;
@@ -442,11 +448,12 @@ where
         .ok_or(AppError::NoEncontrado("vehículo"))?;
     if v.vigente_hasta.is_none() {
         tx.retirar_vehiculo(id, reloj.ahora()).await?;
-        tx.registrar(EventoAuditoria::ok(
-            ACCION_RETIRAR_VEHICULO,
-            "vehiculo",
-            id.as_uuid(),
-        ))
+        let credenciales = tx.revocar_credenciales_de_vehiculo(id).await?;
+        let detalle = DetalleAuditoria::vacio().con("credenciales_revocadas", credenciales)?;
+        tx.registrar(
+            EventoAuditoria::ok(ACCION_RETIRAR_VEHICULO, "vehiculo", id.as_uuid())
+                .con_detalle(detalle),
+        )
         .await?;
     }
     tx.confirmar().await
@@ -507,7 +514,7 @@ pub struct NuevaMascota {
     pub responsable_id: Option<PersonaId>,
 }
 
-async fn registrar_mascota_en<T>(
+pub(crate) async fn registrar_mascota_en<T>(
     tx: &mut T,
     bien: BienPrivadoId,
     n: NuevaMascota,

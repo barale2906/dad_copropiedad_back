@@ -27,9 +27,14 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+pub mod censo;
+pub mod destino;
 pub mod empleados;
+pub mod mascotas;
 pub mod novedades;
+pub mod planilla;
 pub mod usuarios;
+pub mod vehiculos;
 
 use crate::{
     Coeficiente, DireccionCorreo, DominioError,
@@ -49,6 +54,12 @@ pub enum TipoImportacion {
     Empleados,
     /// Novedades de nómina (plan 16).
     NovedadesNomina,
+    /// Propietarios, residentes y persona principal de cada bien privado.
+    Censo,
+    /// Mascotas de cada bien privado.
+    Mascotas,
+    /// Vehículos de cada bien privado.
+    Vehiculos,
 }
 
 enum_texto!(TipoImportacion {
@@ -56,6 +67,9 @@ enum_texto!(TipoImportacion {
     Usuarios => "usuarios",
     Empleados => "empleados",
     NovedadesNomina => "novedades_nomina",
+    Censo => "censo",
+    Mascotas => "mascotas",
+    Vehiculos => "vehiculos",
 });
 
 /// Estado de una importación.
@@ -168,6 +182,12 @@ impl Columna {
     }
 }
 
+/// Clave para comparar textos escritos a mano (nombre de una mascota, marca de un vehículo):
+/// sin importar mayúsculas, tildes ni espacios a los lados.
+pub fn clave_texto(texto: &str) -> String {
+    normalizar_encabezado(texto)
+}
+
 /// Normaliza un encabezado: minúsculas, sin tildes, espacios y guiones como `_`.
 pub(crate) fn normalizar_encabezado(texto: &str) -> String {
     texto
@@ -186,6 +206,17 @@ pub(crate) fn normalizar_encabezado(texto: &str) -> String {
             otro => otro,
         })
         .collect()
+}
+
+/// Porcentaje de titularidad de una celda: `50`, `50 %` o `33,3333`.
+pub(crate) fn porcentaje_desde_planilla(celda: &str) -> Option<Porcentaje> {
+    celda
+        .trim_end_matches('%')
+        .trim()
+        .replace(',', ".")
+        .parse::<Decimal>()
+        .ok()
+        .and_then(|d| Porcentaje::new(d).ok())
 }
 
 /// Posición de cada columna reconocida en la planilla.
@@ -368,17 +399,10 @@ impl Encabezados {
         });
         let porcentaje = match porcentaje {
             None => Some(Porcentaje::CIEN),
-            Some(p) => p
-                .trim_end_matches('%')
-                .trim()
-                .replace(',', ".")
-                .parse::<Decimal>()
-                .ok()
-                .and_then(|d| Porcentaje::new(d).ok())
-                .or_else(|| {
-                    error(Columna::Porcentaje, "entre 0 y 100 con máximo 4 decimales");
-                    None
-                }),
+            Some(p) => porcentaje_desde_planilla(p).or_else(|| {
+                error(Columna::Porcentaje, "entre 0 y 100 con máximo 4 decimales");
+                None
+            }),
         };
         Some(TitularImportado {
             nombre: nombre?,

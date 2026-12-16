@@ -268,6 +268,24 @@ impl RepositorioCenso for TransaccionPg {
         Ok(())
     }
 
+    async fn designar_responsable(&mut self, id: ResidenciaId) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE residencias SET es_responsable = TRUE
+             WHERE id = $1 AND vigente_hasta IS NULL",
+            id.as_uuid(),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(|e| {
+            error_escritura(
+                e,
+                "el bien privado ya tiene un responsable vigente",
+                "residencia",
+            )
+        })?;
+        Ok(())
+    }
+
     async fn vehiculos(
         &mut self,
         bien: Option<BienPrivadoId>,

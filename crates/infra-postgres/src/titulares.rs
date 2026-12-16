@@ -8,20 +8,24 @@ use application::{
     puertos::{
         RepositorioImportaciones, RepositorioTitulares,
         copropiedades::{
-            CreadosPorImportacion, Dependencia, Importacion, RegistrosImportacion,
+            ContactoTitular, CreadosPorImportacion, Dependencia, Importacion, RegistrosImportacion,
             ResumenImportacion, Titularidad,
         },
     },
 };
 use chrono::{DateTime, Utc};
 use domain::{
-    ArchivoId, BienPrivadoId, CuentaId, EstadoImportacion, ImpedimentoReversion, ImportacionId,
-    PersonaId, Porcentaje, TipoImportacion, TipoTitularidad, TitularidadId, importacion::ErrorFila,
+    ArchivoId, BienPrivadoId, CuentaId, DireccionCorreo, EstadoImportacion, ImpedimentoReversion,
+    ImportacionId, PersonaId, Porcentaje, Telefono, TipoImportacion, TipoTitularidad,
+    TitularidadId, importacion::ErrorFila,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use crate::{TransaccionPg, copropiedades::error_escritura};
+use crate::{
+    TransaccionPg,
+    copropiedades::{error_escritura, opcional},
+};
 
 struct FilaTitularidad {
     id: Uuid,
@@ -93,6 +97,32 @@ impl TransaccionPg {
 }
 
 impl RepositorioTitulares for TransaccionPg {
+    async fn contactos_vigentes(&mut self) -> AppResult<Vec<ContactoTitular>> {
+        sqlx::query!(
+            "SELECT t.bien_privado_id, t.persona_id, p.nombre, p.telefono, p.correo,
+                    t.es_representante
+             FROM titularidades t
+             JOIN personas p ON p.id = t.persona_id
+             WHERE t.vigente_hasta IS NULL
+             ORDER BY t.bien_privado_id, t.es_representante DESC, normalizar(p.nombre), p.id"
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| {
+            Ok(ContactoTitular {
+                bien_privado_id: BienPrivadoId::from_uuid(f.bien_privado_id),
+                persona_id: PersonaId::from_uuid(f.persona_id),
+                nombre: f.nombre,
+                telefono: opcional(f.telefono, Telefono::new)?,
+                correo: opcional(f.correo, DireccionCorreo::new)?,
+                es_representante: f.es_representante,
+            })
+        })
+        .collect()
+    }
+
     async fn titulares_vigentes(&mut self, bien: BienPrivadoId) -> AppResult<Vec<Titularidad>> {
         self.titularidades(bien, true).await
     }

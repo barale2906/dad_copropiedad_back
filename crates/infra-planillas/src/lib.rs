@@ -1,4 +1,5 @@
-//! Adaptador de planillas: implementa [`LectorPlanillas`] para importaciones masivas.
+//! Adaptador de planillas: implementa [`LectorPlanillas`] para importaciones masivas y, en
+//! [`GeneradorXlsx`], las plantillas XLSX que se descargan para llenar.
 //!
 //! - **CSV** (`csv`): separador `;` o `,` (el que más aparezca en la primera línea; Excel en
 //!   español guarda con `;`), UTF-8 con o sin BOM, comillas estándar.
@@ -7,8 +8,12 @@
 //!   vinieran de un CSV. Las celdas con formato de fecha salen como `AAAA-MM-DD` y las de
 //!   porcentaje como se ven (`0.1755%`), no como la fracción que Excel guarda por dentro.
 //!
-//! Solo lectura y sin IO: recibe los bytes ya validados por tipo (`TipoArchivo::validar_planilla`).
+//! La lectura no hace IO: recibe los bytes ya validados por tipo (`TipoArchivo::validar_planilla`).
 //! Los errores no repiten el contenido del archivo (puede tener datos personales).
+
+mod plantilla;
+
+pub use plantilla::GeneradorXlsx;
 
 use std::io::Cursor;
 

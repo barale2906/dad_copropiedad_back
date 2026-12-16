@@ -70,6 +70,13 @@ impl RepositorioCenso for TransaccionEnMemoria {
         Ok(())
     }
 
+    async fn designar_responsable(&mut self, id: ResidenciaId) -> AppResult<()> {
+        if let Some(r) = self.datos.residencias.iter_mut().find(|r| r.id == id) {
+            r.es_responsable = true;
+        }
+        Ok(())
+    }
+
     async fn vehiculos(
         &mut self,
         bien: Option<BienPrivadoId>,

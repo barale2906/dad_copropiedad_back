@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credenciales c SET estado = 'revocada'\n             WHERE c.estado IN ('activa', 'suspendida')\n               AND (\n                 (c.persona_id = $1\n                  AND NOT EXISTS (SELECT 1 FROM residencias r\n                                  WHERE r.persona_id = $1 AND r.vigente_hasta IS NULL)\n                  AND NOT EXISTS (SELECT 1 FROM titularidades t\n                                  WHERE t.persona_id = $1 AND t.vigente_hasta IS NULL))\n                 OR c.vehiculo_id IN (\n                     SELECT v.id FROM vehiculos v\n                     WHERE v.persona_id = $1 AND v.bien_privado_id = $2 AND v.vigente_hasta IS NULL\n                       AND NOT EXISTS (SELECT 1 FROM residencias r\n                                       WHERE r.persona_id = $1 AND r.bien_privado_id = $2\n                                         AND r.vigente_hasta IS NULL)\n                       AND NOT EXISTS (SELECT 1 FROM titularidades t\n                                       WHERE t.persona_id = $1 AND t.bien_privado_id = $2\n                                         AND t.vigente_hasta IS NULL))\n               )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ccd7ba77e223ab4b47d54ff76927fcb6d576085e5e120e335188ec1cd5d3ecb"
+}

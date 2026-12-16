@@ -312,7 +312,12 @@ async fn libros_a_fecha_de_corte(pool: PgPool) {
     assert_eq!(nuevo[0].codigo.as_str(), "101");
     assert_eq!(nuevo[0].coeficiente, None, "sin cuadro vigente");
 
+    // Quien vende deja de figurar como propietario residente, pero queda en el libro anterior.
     let residentes = libro_residentes(&e.unidad, &e.ctx, Utc::now())
+        .await
+        .expect("libro");
+    assert!(residentes.is_empty());
+    let residentes = libro_residentes(&e.unidad, &e.ctx, antes)
         .await
         .expect("libro");
     assert_eq!(residentes.len(), 1);

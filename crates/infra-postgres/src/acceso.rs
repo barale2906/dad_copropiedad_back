@@ -367,6 +367,51 @@ impl TransaccionPg {
 }
 
 impl RepositorioAcceso for TransaccionPg {
+    async fn revocar_credenciales_sin_vinculo(
+        &mut self,
+        persona: PersonaId,
+        bien: BienPrivadoId,
+    ) -> AppResult<u32> {
+        let r = sqlx::query!(
+            "UPDATE credenciales c SET estado = 'revocada'
+             WHERE c.estado IN ('activa', 'suspendida')
+               AND (
+                 (c.persona_id = $1
+                  AND NOT EXISTS (SELECT 1 FROM residencias r
+                                  WHERE r.persona_id = $1 AND r.vigente_hasta IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM titularidades t
+                                  WHERE t.persona_id = $1 AND t.vigente_hasta IS NULL))
+                 OR c.vehiculo_id IN (
+                     SELECT v.id FROM vehiculos v
+                     WHERE v.persona_id = $1 AND v.bien_privado_id = $2 AND v.vigente_hasta IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM residencias r
+                                       WHERE r.persona_id = $1 AND r.bien_privado_id = $2
+                                         AND r.vigente_hasta IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM titularidades t
+                                       WHERE t.persona_id = $1 AND t.bien_privado_id = $2
+                                         AND t.vigente_hasta IS NULL))
+               )",
+            persona.as_uuid(),
+            bien.as_uuid(),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(u32::try_from(r.rows_affected()).unwrap_or(u32::MAX))
+    }
+
+    async fn revocar_credenciales_de_vehiculo(&mut self, vehiculo: VehiculoId) -> AppResult<u32> {
+        let r = sqlx::query!(
+            "UPDATE credenciales SET estado = 'revocada'
+             WHERE vehiculo_id = $1 AND estado IN ('activa', 'suspendida')",
+            vehiculo.as_uuid(),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(u32::try_from(r.rows_affected()).unwrap_or(u32::MAX))
+    }
+
     async fn configuracion_acceso(&mut self) -> AppResult<ConfiguracionAcceso> {
         let fila = sqlx::query!(
             "SELECT retencion_soportes_dias, dias_avisos_correspondencia, silencio_inicio,

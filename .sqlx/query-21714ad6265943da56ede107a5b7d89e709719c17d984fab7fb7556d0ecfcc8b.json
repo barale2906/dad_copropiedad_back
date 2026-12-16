@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credenciales SET estado = 'revocada'\n             WHERE vehiculo_id = $1 AND estado IN ('activa', 'suspendida')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "21714ad6265943da56ede107a5b7d89e709719c17d984fab7fb7556d0ecfcc8b"
+}

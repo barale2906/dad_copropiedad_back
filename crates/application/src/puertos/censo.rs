@@ -144,6 +144,16 @@ pub trait RepositorioCenso: Send {
         ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
+    /// Deja una residencia vigente como la persona principal (responsable) de su bien.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::AppError::Conflicto`] si el bien ya tiene otro responsable vigente.
+    fn designar_responsable(
+        &mut self,
+        id: ResidenciaId,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
     /// Vehículos por bien o por placa (los retirados, solo si se piden).
     fn vehiculos(
         &mut self,

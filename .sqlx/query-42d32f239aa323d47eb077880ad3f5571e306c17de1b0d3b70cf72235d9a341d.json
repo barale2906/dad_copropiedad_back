@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.bien_privado_id, t.persona_id, p.nombre, p.telefono, p.correo,\n                    t.es_representante\n             FROM titularidades t\n             JOIN personas p ON p.id = t.persona_id\n             WHERE t.vigente_hasta IS NULL\n             ORDER BY t.bien_privado_id, t.es_representante DESC, normalizar(p.nombre), p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bien_privado_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "titularidades",
+            "name": "bien_privado_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "titularidades",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "nombre",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "nombre"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "telefono",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "telefono"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "correo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "correo"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "es_representante",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "titularidades",
+            "name": "es_representante"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "42d32f239aa323d47eb077880ad3f5571e306c17de1b0d3b70cf72235d9a341d"
+}

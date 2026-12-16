@@ -512,6 +512,12 @@ pub trait RepositorioPersonas: Send {
 
 /// Persistencia de las titularidades de los bienes privados.
 pub trait RepositorioTitulares: Send {
+    /// Titulares vigentes de **todos** los bienes con sus datos de contacto; el representante de
+    /// cada bien va primero.
+    fn contactos_vigentes(
+        &mut self,
+    ) -> impl Future<Output = AppResult<Vec<ContactoTitular>>> + Send;
+
     /// Titulares vigentes del bien privado.
     fn titulares_vigentes(
         &mut self,
@@ -555,7 +561,19 @@ pub trait RepositorioTitulares: Send {
 // Importaciones
 // ---------------------------------------------------------------------------------------------
 
-/// Resumen de lo que hace (o hizo) una importación (bienes privados o usuarios).
+/// Titular vigente de un bien con lo necesario para identificarlo y contactarlo. Dato personal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactoTitular {
+    pub bien_privado_id: BienPrivadoId,
+    pub persona_id: PersonaId,
+    pub nombre: String,
+    pub telefono: Option<Telefono>,
+    pub correo: Option<DireccionCorreo>,
+    /// Representa al bien ante la copropiedad.
+    pub es_representante: bool,
+}
+
+/// Resumen de lo que hace (o hizo) una importación.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumenImportacion {
     pub bienes_privados: u32,
@@ -577,6 +595,15 @@ pub struct ResumenImportacion {
     /// Importación de novedades de nómina (plan 16).
     #[serde(default)]
     pub novedades: u32,
+    /// Importación del censo: residencias nuevas.
+    #[serde(default)]
+    pub residentes: u32,
+    /// Importación de mascotas: mascotas nuevas.
+    #[serde(default)]
+    pub mascotas: u32,
+    /// Importación de vehículos: vehículos nuevos.
+    #[serde(default)]
+    pub vehiculos: u32,
 }
 
 /// Importación registrada.

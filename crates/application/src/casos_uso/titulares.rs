@@ -10,9 +10,9 @@
 //! asigna el sistema (no quien registra): por eso no aplica la regla de no escalamiento.
 
 use domain::{
-    Ambito, ArchivoId, BienPrivadoId, ConjuntoPermisos, ConjuntoTitulares, CuentaId,
-    DireccionCorreo, Documento, OrigenAsignacion, Permiso, PersonaId, Telefono, TipoDocumento,
-    TipoPersona, TitularNuevo, TitularidadId, copropiedad::texto_obligatorio,
+    Ambito, ArchivoId, BienPrivadoId, CalidadResidencia, ConjuntoPermisos, ConjuntoTitulares,
+    CuentaId, DireccionCorreo, Documento, OrigenAsignacion, Permiso, PersonaId, Telefono,
+    TipoDocumento, TipoPersona, TitularNuevo, TitularidadId, copropiedad::texto_obligatorio,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,9 +21,9 @@ use crate::{
     auditoria::{AccionAuditoria, DetalleAuditoria, EventoAuditoria},
     casos_uso::roles::{SolicitudAsignacion, asignar_en},
     puertos::{
-        RegistroAuditoria, Reloj, RepositorioBienesPrivados, RepositorioPersonas, RepositorioRoles,
-        RepositorioTitulares, Transaccion, UnidadDeTrabajo,
-        copropiedades::{Persona, Titularidad},
+        RegistroAuditoria, Reloj, RepositorioAcceso, RepositorioBienesPrivados, RepositorioCenso,
+        RepositorioPersonas, RepositorioRoles, RepositorioTitulares, Transaccion, UnidadDeTrabajo,
+        copropiedades::{ContactoTitular, Persona, Titularidad},
     },
 };
 
@@ -253,7 +253,9 @@ where
 }
 
 /// Transfiere el bien privado: termina a los titulares vigentes (y vence sus roles derivados) y
-/// registra a los nuevos, todo en una transacción.
+/// registra a los nuevos, todo en una transacción. A quien deja de ser titular se le termina su
+/// residencia como propietario residente y, si no le queda otro vínculo, se le revocan las
+/// credenciales de acceso.
 ///
 /// # Errors
 ///
@@ -274,12 +276,20 @@ where
         + RepositorioPersonas
         + RepositorioBienesPrivados
         + RepositorioRoles
+        + RepositorioCenso
+        + RepositorioAcceso
         + RegistroAuditoria,
 {
     ctx.exigir(Permiso::TitularesEditar)?;
     let mut tx = unidad.iniciar(ctx).await?;
     exigir_bien(&mut tx, bien).await?;
-    if tx.titulares_vigentes(bien).await?.is_empty() {
+    let anteriores: Vec<PersonaId> = tx
+        .titulares_vigentes(bien)
+        .await?
+        .into_iter()
+        .map(|t| t.persona_id)
+        .collect();
+    if anteriores.is_empty() {
         return Err(AppError::Conflicto(
             "el bien privado no tiene titulares vigentes; regístrelos primero".into(),
         ));
@@ -295,10 +305,28 @@ where
     }
     let creadas =
         insertar_conjunto(&mut tx, reloj, ctx, bien, &personas, &conjunto, soporte).await?;
+    let salientes: Vec<PersonaId> = anteriores
+        .into_iter()
+        .filter(|p| !creadas.iter().any(|t| t.persona_id == *p))
+        .collect();
+    let mut credenciales = 0;
+    for persona in &salientes {
+        // Un propietario residente debe ser titular: su residencia termina con la titularidad.
+        for r in tx.residencias(Some(bien), false).await? {
+            if r.persona_id == *persona && r.calidad == CalidadResidencia::PropietarioResidente {
+                tx.terminar_residencia(r.id, ahora).await?;
+                roles_vencidos += tx
+                    .terminar_por_origen(OrigenAsignacion::Residencia, r.id.as_uuid(), ahora)
+                    .await?;
+            }
+        }
+        credenciales += tx.revocar_credenciales_sin_vinculo(*persona, bien).await?;
+    }
     let detalle = DetalleAuditoria::vacio()
         .con("titulares_anteriores", terminadas.len())?
         .con("titulares_nuevos", creadas.len())?
-        .con("roles_vencidos", roles_vencidos)?;
+        .con("roles_vencidos", roles_vencidos)?
+        .con("credenciales_revocadas", credenciales)?;
     tx.registrar(
         EventoAuditoria::ok(ACCION_TRANSFERIR, "bien_privado", bien.as_uuid()).con_detalle(detalle),
     )
@@ -341,6 +369,21 @@ where
     )
     .await?;
     tx.confirmar().await
+}
+
+/// Titulares vigentes de todos los bienes con su nombre, teléfono y correo (para identificar y
+/// buscar los bienes por su propietario).
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `titulares.ver`.
+pub async fn listar_contactos<U>(unidad: &U, ctx: &Contexto) -> AppResult<Vec<ContactoTitular>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: RepositorioTitulares,
+{
+    ctx.exigir(Permiso::TitularesVer)?;
+    unidad.iniciar(ctx).await?.contactos_vigentes().await
 }
 
 /// Titular con los datos de su persona.

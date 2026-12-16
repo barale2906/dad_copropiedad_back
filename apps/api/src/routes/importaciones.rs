@@ -3,11 +3,19 @@
 //! Flujo: `POST /importaciones/bienes-privados` (cuerpo = el archivo CSV o XLSX) devuelve la
 //! vista previa con los errores por fila → si no hay errores, `POST /importaciones/{id}/confirmar`
 //! lo aplica en una transacción. `GET /importaciones/bienes-privados/plantilla` entrega la
-//! plantilla CSV. `GET /importaciones` lista las cargas y `GET`/`POST /importaciones/{id}/reversion`
+//! plantilla CSV. El censo, las mascotas y los vehículos tienen el mismo flujo en
+//! `/importaciones/{censo|mascotas|vehiculos}` y su plantilla es un XLSX con la hoja de códigos
+//! de los bienes privados. `GET /importaciones` lista las cargas y `GET`/`POST /importaciones/{id}/reversion`
 //! muestran y ejecutan su reversión.
 
 use application::{
-    casos_uso::importaciones::{self as uc, FilaVistaPrevia, RevisionReversion, VistaPrevia},
+    casos_uso::{
+        importacion_censo::{self as censo, FilaVistaCenso, VistaPreviaCenso},
+        importacion_mascotas::{self as mascotas, FilaVistaMascota, VistaPreviaMascotas},
+        importacion_vehiculos::{self as vehiculos, FilaVistaVehiculo, VistaPreviaVehiculos},
+        importaciones::{self as uc, FilaVistaPrevia, RevisionReversion, VistaPrevia},
+        plantillas_censo::{self, PlantillaCenso},
+    },
     puertos::{
         RelojSistema,
         copropiedades::{Dependencia, Importacion, RegistrosImportacion, ResumenImportacion},
@@ -21,9 +29,11 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use domain::{
-    CuadroCoeficientesId, EstadoImportacion, ImpedimentoReversion, ImportacionId, NombreArchivo,
-    TipoArchivo, TipoBienPrivado, importacion::ErrorFila,
+    CalidadResidencia, CuadroCoeficientesId, EspecieMascota, EstadoImportacion,
+    ImpedimentoReversion, ImportacionId, NombreArchivo, TipoArchivo, TipoBienPrivado, TipoVehiculo,
+    importacion::ErrorFila,
 };
+use infra_planillas::GeneradorXlsx;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -46,12 +56,24 @@ T3;506;;apartamento;72,5;0,5230;Ana Pérez;52123456;573001234567;ana@correo.co;5
 T3;506;;;;;Luis Gómez;79123456;;;50\n\
 T3;P-12;;parqueadero;12;0,0800;;;;;\n";
 
+/// Tipo de contenido de las plantillas XLSX.
+const TIPO_XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
 /// Rutas de importaciones.
 pub fn rutas() -> OpenApiRouter<AppState> {
     let limite = usize::try_from(TipoArchivo::Xlsx.tamano_maximo()).unwrap_or(usize::MAX);
     OpenApiRouter::new()
         .routes(routes!(importar))
+        .routes(routes!(importar_censo))
+        .routes(routes!(importar_mascotas))
+        .routes(routes!(importar_vehiculos))
         .layer(DefaultBodyLimit::max(limite))
+        .routes(routes!(plantilla_censo))
+        .routes(routes!(confirmar_censo))
+        .routes(routes!(plantilla_mascotas))
+        .routes(routes!(confirmar_mascotas))
+        .routes(routes!(plantilla_vehiculos))
+        .routes(routes!(confirmar_vehiculos))
         .routes(routes!(plantilla))
         .routes(routes!(ver))
         .routes(routes!(confirmar))
@@ -98,6 +120,12 @@ pub struct ResumenRespuesta {
     pub empleados: u32,
     /// Importación de novedades de nómina: novedades de la planilla.
     pub novedades: u32,
+    /// Importación del censo: residencias nuevas.
+    pub residentes: u32,
+    /// Importación de mascotas: mascotas nuevas.
+    pub mascotas: u32,
+    /// Importación de vehículos: vehículos nuevos.
+    pub vehiculos: u32,
 }
 
 impl From<ResumenImportacion> for ResumenRespuesta {
@@ -113,6 +141,9 @@ impl From<ResumenImportacion> for ResumenRespuesta {
             cuentas_nuevas: r.cuentas_nuevas,
             empleados: r.empleados,
             novedades: r.novedades,
+            residentes: r.residentes,
+            mascotas: r.mascotas,
+            vehiculos: r.vehiculos,
         }
     }
 }
@@ -493,6 +524,453 @@ pub async fn revertir(
         &en.ctx,
         id_importacion(ruta),
         &p.motivo,
+    )
+    .await?;
+    Ok(Json(i.into()))
+}
+
+/// Fila de la vista previa del censo (sin datos personales).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FilaCensoRespuesta {
+    pub fila: u32,
+    #[schema(example = "T3-506")]
+    pub codigo: String,
+    pub propietario: bool,
+    /// Calidad en que reside; nulo si no reside.
+    #[schema(value_type = Option<crate::esquemas::CalidadResidencia>)]
+    pub calidad: Option<CalidadResidencia>,
+    /// Persona principal (encargada) del bien.
+    pub principal: bool,
+    /// La fila agrega un propietario o un residente; si no, ya estaba registrado.
+    pub agrega: bool,
+}
+
+impl From<FilaVistaCenso> for FilaCensoRespuesta {
+    fn from(f: FilaVistaCenso) -> Self {
+        Self {
+            fila: f.fila,
+            codigo: f.codigo,
+            propietario: f.propietario,
+            calidad: f.calidad,
+            principal: f.principal,
+            agrega: f.agrega,
+        }
+    }
+}
+
+/// Importación del censo con su vista previa.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VistaPreviaCensoRespuesta {
+    pub importacion: ImportacionRespuesta,
+    pub filas: Vec<FilaCensoRespuesta>,
+}
+
+impl From<VistaPreviaCenso> for VistaPreviaCensoRespuesta {
+    fn from(v: VistaPreviaCenso) -> Self {
+        Self {
+            importacion: v.importacion.into(),
+            filas: v.filas.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Sube y valida una planilla del censo (CSV o XLSX): **una fila por persona y bien privado**
+/// que ya existe, con `propietario` y `residente` en `si`/`no`, la `calidad` de quien reside y
+/// una sola persona `principal` por bien. No aplica nada: devuelve la vista previa.
+///
+/// El bien se ubica por el `codigo` registrado (sin distinguir mayúsculas; si la fila trae
+/// además `agrupacion` o `numero`, deben ser los de ese bien) o, sin código, por la agrupación
+/// y el número registrados. Nunca se calcula un código.
+///
+/// La carga solo agrega: no cambia propietarios registrados (se transfiere desde el bien) ni
+/// reemplaza a la persona principal. Todavía no se puede revertir.
+#[utoipa::path(
+    post,
+    path = "/importaciones/censo",
+    operation_id = "importar_censo",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), DatosPlanilla),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream",
+                 description = "Contenido del CSV o XLSX"),
+    responses(
+        (status = CREATED, description = "Importación registrada (revise `estado` y `errores`)", body = VistaPreviaCensoRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "No es CSV/XLSX o no se puede leer (`validacion`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn importar_censo(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Query(d): Query<DatosPlanilla>,
+    cuerpo: Bytes,
+) -> ApiResult<(StatusCode, Json<VistaPreviaCensoRespuesta>)> {
+    let vista = censo::importar_censo(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        NombreArchivo::new(&d.nombre)?,
+        cuerpo.to_vec(),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(vista.into())))
+}
+
+async fn plantilla_xlsx(
+    state: &AppState,
+    en: &EnCopropiedad,
+    plantilla: PlantillaCenso,
+    archivo: &'static str,
+) -> ApiResult<Response> {
+    let contenido =
+        plantillas_censo::generar_plantilla(&state.unidad, &GeneradorXlsx, &en.ctx, plantilla)
+            .await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(TIPO_XLSX)),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static(archivo),
+            ),
+        ],
+        contenido,
+    )
+        .into_response())
+}
+
+/// Plantilla XLSX del censo: la hoja para llenar, con el código en una lista desplegable, la
+/// hoja «Códigos» con los bienes privados de la copropiedad y la de instrucciones.
+#[utoipa::path(
+    get,
+    path = "/importaciones/censo/plantilla",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad")),
+    responses(
+        (status = OK, description = "Plantilla XLSX", content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body = Vec<u8>),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn plantilla_censo(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+) -> ApiResult<Response> {
+    plantilla_xlsx(
+        &state,
+        &en,
+        PlantillaCenso::Censo,
+        "attachment; filename=\"censo.xlsx\"",
+    )
+    .await
+}
+
+/// Aplica una importación del censo validada, en una sola transacción.
+#[utoipa::path(
+    post,
+    path = "/importaciones/censo/{importacion_id}/confirmar",
+    operation_id = "confirmar_censo",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(
+        ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
+        ("importacion_id" = Uuid, Path, description = "Importación"),
+    ),
+    responses(
+        (status = OK, description = "Aplicada", body = ImportacionRespuesta),
+        (status = CONFLICT, description = "Ya aplicada, con errores o los datos cambiaron (`conflicto`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No existe", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn confirmar_censo(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<ImportacionRespuesta>> {
+    let i = censo::confirmar_censo(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        id_importacion(ruta),
+    )
+    .await?;
+    Ok(Json(i.into()))
+}
+
+/// Fila de la vista previa de mascotas.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FilaMascotaImportadaRespuesta {
+    pub fila: u32,
+    /// Código del bien privado al que va.
+    #[schema(example = "T3-506")]
+    pub codigo: String,
+    #[schema(value_type = crate::esquemas::EspecieMascota)]
+    pub especie: EspecieMascota,
+    /// Nombre de la mascota.
+    pub nombre: String,
+    /// `false` si ya estaba registrado.
+    pub agrega: bool,
+}
+
+impl From<FilaVistaMascota> for FilaMascotaImportadaRespuesta {
+    fn from(f: FilaVistaMascota) -> Self {
+        Self {
+            fila: f.fila,
+            codigo: f.codigo,
+            especie: f.especie,
+            nombre: f.nombre,
+            agrega: f.agrega,
+        }
+    }
+}
+
+/// Importación de mascotas con su vista previa.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VistaPreviaMascotasRespuesta {
+    pub importacion: ImportacionRespuesta,
+    pub filas: Vec<FilaMascotaImportadaRespuesta>,
+}
+
+impl From<VistaPreviaMascotas> for VistaPreviaMascotasRespuesta {
+    fn from(v: VistaPreviaMascotas) -> Self {
+        Self {
+            importacion: v.importacion.into(),
+            filas: v.filas.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Sube y valida una planilla de mascotas (CSV o XLSX): **una fila por mascota**. El bien se ubica igual
+/// que en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega.
+#[utoipa::path(
+    post,
+    path = "/importaciones/mascotas",
+    operation_id = "importar_mascotas",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), DatosPlanilla),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream",
+                 description = "Contenido del CSV o XLSX"),
+    responses(
+        (status = CREATED, description = "Importación registrada (revise `estado` y `errores`)", body = VistaPreviaMascotasRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "No es CSV/XLSX o no se puede leer (`validacion`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn importar_mascotas(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Query(d): Query<DatosPlanilla>,
+    cuerpo: Bytes,
+) -> ApiResult<(StatusCode, Json<VistaPreviaMascotasRespuesta>)> {
+    let vista = mascotas::importar_mascotas(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        NombreArchivo::new(&d.nombre)?,
+        cuerpo.to_vec(),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(vista.into())))
+}
+
+/// Plantilla XLSX de mascotas, con la hoja de códigos de los bienes privados.
+#[utoipa::path(
+    get,
+    path = "/importaciones/mascotas/plantilla",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad")),
+    responses(
+        (status = OK, description = "Plantilla XLSX", content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body = Vec<u8>),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn plantilla_mascotas(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+) -> ApiResult<Response> {
+    plantilla_xlsx(
+        &state,
+        &en,
+        PlantillaCenso::Mascotas,
+        "attachment; filename=\"mascotas.xlsx\"",
+    )
+    .await
+}
+
+/// Aplica una importación de mascotas validada, en una sola transacción.
+#[utoipa::path(
+    post,
+    path = "/importaciones/mascotas/{importacion_id}/confirmar",
+    operation_id = "confirmar_mascotas",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(
+        ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
+        ("importacion_id" = Uuid, Path, description = "Importación"),
+    ),
+    responses(
+        (status = OK, description = "Aplicada", body = ImportacionRespuesta),
+        (status = CONFLICT, description = "Ya aplicada, con errores o los datos cambiaron (`conflicto`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No existe", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn confirmar_mascotas(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<ImportacionRespuesta>> {
+    let i = mascotas::confirmar_mascotas(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        id_importacion(ruta),
+    )
+    .await?;
+    Ok(Json(i.into()))
+}
+
+/// Fila de la vista previa de vehículos.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FilaVehiculoImportadoRespuesta {
+    pub fila: u32,
+    /// Código del bien privado al que va.
+    #[schema(example = "T3-506")]
+    pub codigo: String,
+    #[schema(value_type = crate::esquemas::TipoVehiculo)]
+    pub tipo: TipoVehiculo,
+    /// `false` si ya estaba registrado.
+    pub agrega: bool,
+}
+
+impl From<FilaVistaVehiculo> for FilaVehiculoImportadoRespuesta {
+    fn from(f: FilaVistaVehiculo) -> Self {
+        Self {
+            fila: f.fila,
+            codigo: f.codigo,
+            tipo: f.tipo,
+            agrega: f.agrega,
+        }
+    }
+}
+
+/// Importación de vehículos con su vista previa.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VistaPreviaVehiculosRespuesta {
+    pub importacion: ImportacionRespuesta,
+    pub filas: Vec<FilaVehiculoImportadoRespuesta>,
+}
+
+impl From<VistaPreviaVehiculos> for VistaPreviaVehiculosRespuesta {
+    fn from(v: VistaPreviaVehiculos) -> Self {
+        Self {
+            importacion: v.importacion.into(),
+            filas: v.filas.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Sube y valida una planilla de vehículos (CSV o XLSX): **una fila por vehículo**. El bien se ubica igual
+/// que en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega.
+#[utoipa::path(
+    post,
+    path = "/importaciones/vehiculos",
+    operation_id = "importar_vehiculos",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), DatosPlanilla),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream",
+                 description = "Contenido del CSV o XLSX"),
+    responses(
+        (status = CREATED, description = "Importación registrada (revise `estado` y `errores`)", body = VistaPreviaVehiculosRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "No es CSV/XLSX o no se puede leer (`validacion`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn importar_vehiculos(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Query(d): Query<DatosPlanilla>,
+    cuerpo: Bytes,
+) -> ApiResult<(StatusCode, Json<VistaPreviaVehiculosRespuesta>)> {
+    let vista = vehiculos::importar_vehiculos(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        NombreArchivo::new(&d.nombre)?,
+        cuerpo.to_vec(),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(vista.into())))
+}
+
+/// Plantilla XLSX de vehículos, con la hoja de códigos de los bienes privados.
+#[utoipa::path(
+    get,
+    path = "/importaciones/vehiculos/plantilla",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad")),
+    responses(
+        (status = OK, description = "Plantilla XLSX", content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body = Vec<u8>),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn plantilla_vehiculos(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+) -> ApiResult<Response> {
+    plantilla_xlsx(
+        &state,
+        &en,
+        PlantillaCenso::Vehiculos,
+        "attachment; filename=\"vehiculos.xlsx\"",
+    )
+    .await
+}
+
+/// Aplica una importación de vehículos validada, en una sola transacción.
+#[utoipa::path(
+    post,
+    path = "/importaciones/vehiculos/{importacion_id}/confirmar",
+    operation_id = "confirmar_vehiculos",
+    tag = ETIQUETA_IMPORTACIONES,
+    security(("bearer" = [])),
+    params(
+        ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
+        ("importacion_id" = Uuid, Path, description = "Importación"),
+    ),
+    responses(
+        (status = OK, description = "Aplicada", body = ImportacionRespuesta),
+        (status = CONFLICT, description = "Ya aplicada, con errores o los datos cambiaron (`conflicto`)", body = ErrorRespuesta),
+        (status = NOT_FOUND, description = "No existe", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `importaciones.ejecutar` (`sin_permiso`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn confirmar_vehiculos(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<ImportacionRespuesta>> {
+    let i = vehiculos::confirmar_vehiculos(
+        &state.unidad,
+        state.archivos.as_ref(),
+        &state.planillas,
+        &RelojSistema,
+        &en.ctx,
+        id_importacion(ruta),
     )
     .await?;
     Ok(Json(i.into()))
