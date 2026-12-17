@@ -379,7 +379,7 @@ los dos). El backend vuelve a exigir todo: si una acción visible responde 403
 
 | Zona | Sección | Módulos | Acciones (permiso que la muestra) | Rutas principales |
 |---|---|---|---|---|
-| Torres | Unidades y residentes | ninguno | Bienes privados (`bienes_privados.ver`) · Propietarios (`titulares.ver`) · Censo (`censo.ver`) · Aprobar cambios del censo (`censo.aprobar`) · Coeficientes (`bienes_privados.ver`; editar con `bienes_privados.coeficientes.editar`) · Importar planilla (`importaciones.ejecutar`) · Libros art. 51 (`censo.exportar`) | `/copropiedades/{id}/{agrupaciones,bienes-privados,residencias,vehiculos,mascotas,cambios-censo,cuadros-coeficientes,importaciones,libros}` |
+| Torres | Unidades y residentes | ninguno | Bienes privados (`bienes_privados.ver`; cada bien con su propietario y contacto (`titulares.ver`); desde aquí: titulares, residentes, vehículos, mascotas, datos de las personas, «Cambios del censo» (`censo.aprobar`, `censo.ver`) y «Coeficientes» (editar con `bienes_privados.coeficientes.editar`)) · Importar planillas: bienes privados, censo, mascotas y vehículos (`importaciones.ejecutar`) · Libros art. 51 (`censo.exportar`) | `/copropiedades/{id}/{agrupaciones,bienes-privados,residencias,vehiculos,mascotas,cambios-censo,cuadros-coeficientes,importaciones,libros}` |
 | Administración | Gestión administrativa | `gestion_administrativa` | PQRS (`tickets.ver_todos`, `tickets.atender`, `tickets.crear`) · Comunicados (`comunicados.gestionar`) · Chat de WhatsApp (`conversaciones.atender`) · Preguntas frecuentes (`preguntas_frecuentes.editar`) · Mantenimiento (`mantenimiento.planificar`, `mantenimiento.ejecutar`, `mantenimiento.verificar`) · Inventario (`inventario.ver`) | `…/{tickets,comunicados,conversaciones,preguntas-frecuentes,ordenes-trabajo,planes-mantenimiento,obligaciones,activos}` |
 | Administración | Cartera | `contabilidad_ph` | Saldos y edades (`cartera.ver`) · Liquidación (`cartera.liquidar`) · Recaudos (`tesoreria.recibos.registrar`) · Ajustes y acuerdos (`cartera.ajustar`) · Paz y salvo (`cartera.certificados.emitir`) · Presupuesto (`presupuesto.gestionar`) · Configuración (`cartera.configurar`) | `/copropiedades/{id}/cartera/…` |
 | Administración | Contabilidad, Tesorería, Tributario, Facturación | como en la empresa (abajo) | | `/entidades/{id}/…` |
@@ -538,7 +538,36 @@ correspondencia (un residente solo ve las de su bien).
    `GET …/importaciones/bienes-privados/plantilla` → `POST …/importaciones/bienes-privados`
    (archivo crudo; devuelve la **vista previa** con errores por fila, sin aplicar nada) →
    `POST …/importaciones/{id}/confirmar`. Muestre los errores en una tabla por fila y columna
-   (el mensaje no repite el valor de la celda).
+   (el mensaje no repite el valor de la celda). En la planilla el coeficiente es un
+   **porcentaje**, con o sin `%` (`0,1755` = 0,1755 %). La vista previa trae el `coeficiente` de
+   cada bien ya como **fracción** (`"0.001755"`): muestre la suma antes de confirmar (debe dar 1).
+   - **Deshacer una carga** (ADR 0026): `GET …/importaciones` (las más recientes primero) →
+     `GET …/importaciones/{id}/reversion` (cuántos registros se borrarían, `editados`,
+     `impedimento` y `dependencias`) → `POST …/importaciones/{id}/reversion` con `{ "motivo" }`.
+     Todo o nada; 409 `conflicto` si no está aplicada (`no_aplicada`), se cargó antes de anotar
+     lo creado (`sin_registro`) o algo ya lo usa (`con_dependencias`).
+   - **Censo, mascotas y vehículos en masa** (ADR 0027), con los bienes ya creados:
+     `GET …/importaciones/{censo|mascotas|vehiculos}/plantilla` →
+     `POST …/importaciones/{censo|mascotas|vehiculos}?nombre=` →
+     `POST …/importaciones/{censo|mascotas|vehiculos}/{id}/confirmar`. La plantilla es un
+     **XLSX** (descárguelo como binario; requiere `importaciones.ejecutar`) con el código en una
+     lista desplegable, la hoja «Códigos» y la de instrucciones; también se acepta CSV. El bien
+     se ubica por `codigo` (o por `agrupacion` + `numero` registrados); si la fila trae ambos,
+     deben ser del mismo bien. Muestre el `codigo` de cada fila de la vista previa. Todo solo
+     agrega y no se revierte; cargue primero el censo.
+     - Censo, una fila por persona y bien: `nombre`, `tipo_documento`, `documento`, `telefono`,
+       `correo`, `propietario` (`si`/`no`), `porcentaje` (obligatorio si el bien tiene varios
+       propietarios), `residente` (`si`/`no`), `calidad` (de quien reside sin ser dueño:
+       `tenedor` o `arrendatario`, `familiar`, `huesped_temporal`, `empleado_domestico`) y
+       `principal` (`si` en **una sola** persona por bien). No cambia propietarios ni la persona
+       principal ya registrados.
+     - Mascotas, una fila por mascota: `especie`, `nombre`, `raza`, `potencialmente_peligrosa`,
+       `vacunas_vencen`, `poliza_numero`, `poliza_vence`, `esterilizada`,
+       `documento_responsable` (propietario o residente de ese bien).
+     - Vehículos, una fila por vehículo: `tipo`, `placa`, `marca`, `color`,
+       `documento_responsable`.
+   - El **código** del bien no cambia al editar su número o agrupación: solo si se envía
+     `codigo` en el `PATCH`. Muéstrelo en las listas y tarjetas.
 3. **Coeficientes**: nunca se editan uno por uno. Cuadro borrador (`POST …/cuadros-coeficientes`,
    puede copiar el vigente) → `PUT …/coeficientes` (devuelve la suma y la diferencia) →
    `…/validar` → `…/activar`. Si no suman **exactamente** 1: 422 `coeficientes_no_suman_uno` con
@@ -554,7 +583,11 @@ correspondencia (un residente solo ve las de su bien).
 
 ### Censo (`censo`)
 Residencias con su calidad (`CalidadResidencia`), vehículos (placa única entre los vigentes) y
-mascotas. Lo que propone un residente o propietario entra a `…/cambios-censo` y solo se aplica al
+mascotas. Para pintar cada bien con su propietario (y buscar por nombre, teléfono o correo),
+`GET …/titulares` devuelve los titulares vigentes de todos los bienes con su contacto, el
+representante primero (`titulares.ver`). Terminar una residencia, transferir o retirar un
+vehículo **revoca las credenciales de acceso** de quien queda sin vínculo: avíselo en la
+confirmación. Un tenedor exige `autorizado_por` (la persona propietaria). Lo que propone un residente o propietario entra a `…/cambios-censo` y solo se aplica al
 aprobarlo (`censo.aprobar`): muestre la bandeja de propuestas con aprobar/rechazar (motivo
 obligatorio). Libros de propietarios y residentes a una fecha de corte (`…/libros/…`, JSON, CSV o
 PDF). Campañas de actualización por WhatsApp: `…/censo/campanas` y sus respuestas por atender.
@@ -764,7 +797,7 @@ si aun así llega el 409, recargue el recurso. Los principales:
 | Activo | `EstadoActivo`: operativo, con_falla, en_reparacion, fuera_de_servicio, dado_de_baja | La baja es definitiva. |
 | Cambio de censo | `EstadoCambioCenso`: pendiente → aprobado o rechazado | |
 | Cuadro de coeficientes | `EstadoCuadro`: borrador → vigente → historico | |
-| Importación | `EstadoImportacion`: validada, con_errores, aplicada | Solo `validada` se confirma. |
+| Importación | `EstadoImportacion`: validada, con_errores, aplicada, revertida | Solo `validada` se confirma; solo `aplicada` se revierte. |
 | Comprobante contable | `EstadoComprobante`: borrador → contabilizado | Contabilizado no se edita: se revierte. |
 | Periodo contable | `EstadoPeriodo`: abierto, en_revision, cerrado | Reabrir lo aprueba otra cuenta (`EstadoReapertura`). |
 | Egreso | `EstadoEgreso`: por_autorizar → autorizado → pagado; o anulado | Autoriza otra cuenta. |

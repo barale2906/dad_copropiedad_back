@@ -129,7 +129,7 @@ pub use ids::{
     TipoComprobanteId, TitularidadId, UsoExclusivoId, VehiculoId, VersionContratoId, VisitaId,
     VotoId,
 };
-pub use importacion::{Documento, EstadoImportacion, TipoImportacion};
+pub use importacion::{Documento, EstadoImportacion, ImpedimentoReversion, TipoImportacion};
 pub use mantenimiento::{
     ClaseActivo, CodigoActivo, EstadoActivo, EstadoOrden, Frecuencia, MomentoEvidencia,
     NumeroOrden, OrigenOrden, PuntoChecklist, Recurrencia, TipoArchivoActivo, TipoMovimiento,

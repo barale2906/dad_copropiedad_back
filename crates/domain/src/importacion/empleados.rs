@@ -307,7 +307,7 @@ fn encabezados(fila: &[String]) -> Result<Vec<(Columna, usize)>, Vec<ErrorFila>>
 }
 
 /// Fecha en `AAAA-MM-DD` o `DD/MM/AAAA`.
-fn fecha(texto: &str) -> Option<NaiveDate> {
+pub(super) fn fecha(texto: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(texto, "%Y-%m-%d")
         .or_else(|_| NaiveDate::parse_from_str(texto, "%d/%m/%Y"))
         .ok()

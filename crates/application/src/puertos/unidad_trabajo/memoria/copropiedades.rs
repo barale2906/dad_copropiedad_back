@@ -16,8 +16,8 @@ use crate::{
         RepositorioBienesPrivados, RepositorioCoeficientes, RepositorioCopropiedad,
         RepositorioPersonas, RepositorioTitulares,
         copropiedades::{
-            Agrupacion, BienPrivado, CargoVigente, CuadroCoeficientes, FichaCopropiedad,
-            FiltroBienes, Persona, PuntoAtencion, Titularidad, UsoExclusivo,
+            Agrupacion, BienPrivado, CargoVigente, ContactoTitular, CuadroCoeficientes,
+            FichaCopropiedad, FiltroBienes, Persona, PuntoAtencion, Titularidad, UsoExclusivo,
         },
     },
 };
@@ -398,6 +398,28 @@ impl RepositorioPersonas for TransaccionEnMemoria {
 }
 
 impl RepositorioTitulares for TransaccionEnMemoria {
+    async fn contactos_vigentes(&mut self) -> AppResult<Vec<ContactoTitular>> {
+        let mut lista: Vec<ContactoTitular> = self
+            .datos
+            .titularidades
+            .iter()
+            .filter(|t| t.vigente_hasta.is_none())
+            .filter_map(|t| {
+                let p = self.datos.personas.iter().find(|p| p.id == t.persona_id)?;
+                Some(ContactoTitular {
+                    bien_privado_id: t.bien_privado_id,
+                    persona_id: p.id,
+                    nombre: p.nombre.clone(),
+                    telefono: p.telefono.clone(),
+                    correo: p.correo.clone(),
+                    es_representante: t.es_representante,
+                })
+            })
+            .collect();
+        lista.sort_by_key(|c| (c.bien_privado_id.as_uuid(), !c.es_representante));
+        Ok(lista)
+    }
+
     async fn titulares_vigentes(&mut self, bien: BienPrivadoId) -> AppResult<Vec<Titularidad>> {
         Ok(self
             .datos

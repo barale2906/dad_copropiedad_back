@@ -12092,6 +12092,77 @@
         ]
       }
     },
+    "/api/v1/copropiedades/{copropiedad_id}/titulares": {
+      "get": {
+        "tags": [
+          "bienes_privados"
+        ],
+        "summary": "Titulares vigentes de **todos** los bienes privados, con nombre, teléfono y correo, para\nidentificarlos y buscarlos por su propietario. El representante de cada bien va primero.",
+        "operationId": "bienes_privados_contactos_titulares",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Titulares vigentes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContactoTitularRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `titulares.ver` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/copropiedades/{copropiedad_id}/bienes-privados/{bien_privado_id}/titulares": {
       "get": {
         "tags": [
@@ -39263,6 +39334,7 @@
           "importaciones"
         ],
         "summary": "Sube y valida una planilla de bienes privados (CSV o XLSX). No aplica nada: devuelve la\nvista previa con los errores por fila. El tipo se detecta por el contenido.",
+        "description": "El `coeficiente` del archivo es un **porcentaje**, con o sin `%` (`0,1755` = 0,1755 %); la\nvista previa lo devuelve como fracción.",
         "operationId": "importaciones_importar",
         "parameters": [
           {
@@ -39344,6 +39416,799 @@
           },
           "422": {
             "description": "No es CSV/XLSX o no se puede leer (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/censo": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Sube y valida una planilla del censo (CSV o XLSX): **una fila por persona y bien privado**\nque ya existe, con `propietario` y `residente` en `si`/`no`, la `calidad` de quien reside y\nuna sola persona `principal` por bien. No aplica nada: devuelve la vista previa.",
+        "description": "El bien se ubica por el `codigo` registrado (sin distinguir mayúsculas; si la fila trae\nademás `agrupacion` o `numero`, deben ser los de ese bien) o, sin código, por la agrupación\ny el número registrados. Nunca se calcula un código.\n\nLa carga solo agrega: no cambia propietarios registrados (se transfiere desde el bien) ni\nreemplaza a la persona principal. Todavía no se puede revertir.",
+        "operationId": "importaciones_importar_censo",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "nombre",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "bienes_privados.xlsx"
+          }
+        ],
+        "requestBody": {
+          "description": "Contenido del CSV o XLSX",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Importación registrada (revise `estado` y `errores`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaCensoRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No es CSV/XLSX o no se puede leer (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/mascotas": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Sube y valida una planilla de mascotas (CSV o XLSX): **una fila por mascota**. El bien se ubica igual\nque en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega.",
+        "operationId": "importaciones_importar_mascotas",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "nombre",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "bienes_privados.xlsx"
+          }
+        ],
+        "requestBody": {
+          "description": "Contenido del CSV o XLSX",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Importación registrada (revise `estado` y `errores`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaMascotasRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No es CSV/XLSX o no se puede leer (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/vehiculos": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Sube y valida una planilla de vehículos (CSV o XLSX): **una fila por vehículo**. El bien se ubica igual\nque en el censo. No aplica nada: devuelve la vista previa. La carga solo agrega.",
+        "operationId": "importaciones_importar_vehiculos",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "nombre",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "bienes_privados.xlsx"
+          }
+        ],
+        "requestBody": {
+          "description": "Contenido del CSV o XLSX",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Importación registrada (revise `estado` y `errores`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaVehiculosRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No es CSV/XLSX o no se puede leer (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/censo/plantilla": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Plantilla XLSX del censo: la hoja para llenar, con el código en una lista desplegable, la\nhoja «Códigos» con los bienes privados de la copropiedad y la de instrucciones.",
+        "operationId": "importaciones_plantilla_censo",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plantilla XLSX",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/censo/{importacion_id}/confirmar": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Aplica una importación del censo validada, en una sola transacción.",
+        "operationId": "importaciones_confirmar_censo",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aplicada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya aplicada, con errores o los datos cambiaron (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/mascotas/plantilla": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Plantilla XLSX de mascotas, con la hoja de códigos de los bienes privados.",
+        "operationId": "importaciones_plantilla_mascotas",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plantilla XLSX",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/mascotas/{importacion_id}/confirmar": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Aplica una importación de mascotas validada, en una sola transacción.",
+        "operationId": "importaciones_confirmar_mascotas",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aplicada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya aplicada, con errores o los datos cambiaron (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/vehiculos/plantilla": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Plantilla XLSX de vehículos, con la hoja de códigos de los bienes privados.",
+        "operationId": "importaciones_plantilla_vehiculos",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plantilla XLSX",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/vehiculos/{importacion_id}/confirmar": {
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Aplica una importación de vehículos validada, en una sola transacción.",
+        "operationId": "importaciones_confirmar_vehiculos",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aplicada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya aplicada, con errores o los datos cambiaron (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -39578,6 +40443,281 @@
           },
           "409": {
             "description": "Ya aplicada, con errores o los datos cambiaron (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Las cargas de bienes privados, de la más reciente a la más antigua.",
+        "operationId": "importaciones_listar",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "description": "Elementos por página (1–200; 50 si se omite).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            },
+            "example": 50
+          },
+          {
+            "name": "despues",
+            "in": "query",
+            "description": "Cursor: el valor `siguiente` de la página anterior. Se omite para la primera página.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de importaciones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaRespuesta_ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/importaciones/{importacion_id}/reversion": {
+      "get": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Qué borraría revertir la importación y qué lo impide. No cambia nada.",
+        "operationId": "importaciones_ver_reversion",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisión",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionReversionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "importaciones"
+        ],
+        "summary": "Revierte una importación aplicada: borra, todo o nada, los bienes, personas, titulares,\nagrupaciones y el cuadro borrador que creó.",
+        "operationId": "importaciones_revertir",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "importacion_id",
+            "in": "path",
+            "description": "Importación",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversionImportacionPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revertida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportacionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `importaciones.ejecutar` (`sin_permiso`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No está aplicada, no tiene registro o algo usa lo creado (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Falta el motivo (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -60841,7 +61981,7 @@
               "string",
               "null"
             ],
-            "description": "Código propio; si no viene y cambian número o agrupación, se recalcula."
+            "description": "Código nuevo; si no viene se conserva el actual (nunca se vuelve a calcular)."
           },
           "piso": {
             "type": [
@@ -64130,6 +65270,45 @@
           }
         }
       },
+      "ContactoTitularRespuesta": {
+        "type": "object",
+        "description": "Titular vigente de un bien con sus datos de contacto.",
+        "required": [
+          "bien_privado_id",
+          "persona_id",
+          "nombre",
+          "es_representante"
+        ],
+        "properties": {
+          "bien_privado_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "persona_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "es_representante": {
+            "type": "boolean",
+            "description": "Representa al bien ante la copropiedad."
+          }
+        }
+      },
       "ContenidoPlantillaPeticion": {
         "type": "object",
         "description": "Contenido nuevo de una plantilla en borrador.",
@@ -66518,6 +67697,26 @@
           }
         }
       },
+      "DependenciaImportacionRespuesta": {
+        "type": "object",
+        "description": "Algo que usa lo creado y por eso impide revertir.",
+        "required": [
+          "concepto",
+          "cantidad"
+        ],
+        "properties": {
+          "concepto": {
+            "type": "string",
+            "description": "Tabla que lo usa, `cuadro_activado` o `personas_con_cuenta`.",
+            "example": "reservas"
+          },
+          "cantidad": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "DesprendibleDeCuentaRespuesta": {
         "type": "object",
         "description": "Desprendible de la cuenta en una de sus entidades.",
@@ -68732,7 +69931,8 @@
         "enum": [
           "validada",
           "con_errores",
-          "aplicada"
+          "aplicada",
+          "revertida"
         ]
       },
       "EstadoLinea": {
@@ -71007,6 +72207,50 @@
           }
         }
       },
+      "FilaCensoRespuesta": {
+        "type": "object",
+        "description": "Fila de la vista previa del censo (sin datos personales).",
+        "required": [
+          "fila",
+          "codigo",
+          "propietario",
+          "principal",
+          "agrega"
+        ],
+        "properties": {
+          "fila": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codigo": {
+            "type": "string",
+            "example": "T3-506"
+          },
+          "propietario": {
+            "type": "boolean"
+          },
+          "calidad": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalidadResidencia",
+                "description": "Calidad en que reside; nulo si no reside."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal": {
+            "type": "boolean",
+            "description": "Persona principal (encargada) del bien."
+          },
+          "agrega": {
+            "type": "boolean",
+            "description": "La fila agrega un propietario o un residente; si no, ya estaba registrado."
+          }
+        }
+      },
       "FilaCertificadoRespuesta": {
         "type": "object",
         "description": "Fila de un certificado de retenciones.",
@@ -71082,6 +72326,40 @@
           },
           "tipo_contrato": {
             "$ref": "#/components/schemas/TipoContratoLaboral"
+          }
+        }
+      },
+      "FilaMascotaImportadaRespuesta": {
+        "type": "object",
+        "description": "Fila de la vista previa de mascotas.",
+        "required": [
+          "fila",
+          "codigo",
+          "especie",
+          "nombre",
+          "agrega"
+        ],
+        "properties": {
+          "fila": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codigo": {
+            "type": "string",
+            "description": "Código del bien privado al que va.",
+            "example": "T3-506"
+          },
+          "especie": {
+            "$ref": "#/components/schemas/EspecieMascota"
+          },
+          "nombre": {
+            "type": "string",
+            "description": "Nombre de la mascota."
+          },
+          "agrega": {
+            "type": "boolean",
+            "description": "`false` si ya estaba registrado."
           }
         }
       },
@@ -71272,6 +72550,35 @@
           "rol": {
             "type": "string",
             "example": "contador"
+          }
+        }
+      },
+      "FilaVehiculoImportadoRespuesta": {
+        "type": "object",
+        "description": "Fila de la vista previa de vehículos.",
+        "required": [
+          "fila",
+          "codigo",
+          "tipo",
+          "agrega"
+        ],
+        "properties": {
+          "fila": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codigo": {
+            "type": "string",
+            "description": "Código del bien privado al que va.",
+            "example": "T3-506"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoVehiculo"
+          },
+          "agrega": {
+            "type": "boolean",
+            "description": "`false` si ya estaba registrado."
           }
         }
       },
@@ -71933,6 +73240,15 @@
           }
         }
       },
+      "ImpedimentoReversion": {
+        "type": "string",
+        "description": "Por qué una importación no se puede revertir.",
+        "enum": [
+          "no_aplicada",
+          "sin_registro",
+          "con_dependencias"
+        ]
+      },
       "ImportacionRespuesta": {
         "type": "object",
         "description": "Importación.",
@@ -71957,7 +73273,7 @@
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoImportacion",
-            "description": "`validada` (se puede confirmar), `con_errores` o `aplicada`."
+            "description": "`validada` (se puede confirmar), `con_errores`, `aplicada` o `revertida`."
           },
           "total_filas": {
             "type": "integer",
@@ -71988,6 +73304,19 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "revertida_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "motivo_reversion": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -79463,6 +80792,98 @@
           }
         }
       },
+      "PaginaRespuesta_ImportacionRespuesta": {
+        "type": "object",
+        "description": "Página de resultados de un listado.",
+        "required": [
+          "datos"
+        ],
+        "properties": {
+          "datos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Importación.",
+              "required": [
+                "id",
+                "archivo_id",
+                "estado",
+                "total_filas",
+                "filas_validas",
+                "errores",
+                "resumen",
+                "creada_en"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "archivo_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "estado": {
+                  "$ref": "#/components/schemas/EstadoImportacion",
+                  "description": "`validada` (se puede confirmar), `con_errores`, `aplicada` o `revertida`."
+                },
+                "total_filas": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "filas_validas": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "errores": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ErrorFilaImportacionRespuesta"
+                  }
+                },
+                "resumen": {
+                  "$ref": "#/components/schemas/ResumenRespuesta"
+                },
+                "creada_en": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "aplicada_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "revertida_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "motivo_reversion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "Elementos de esta página."
+          },
+          "siguiente": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Cursor para pedir la página siguiente (`despues=<siguiente>`); `null` si es la última."
+          }
+        }
+      },
       "PaginaRespuesta_LeadRespuesta": {
         "type": "object",
         "description": "Página de resultados de un listado.",
@@ -84749,6 +86170,51 @@
           }
         }
       },
+      "RegistrosImportacionRespuesta": {
+        "type": "object",
+        "description": "Cuántos registros borraría la reversión.",
+        "required": [
+          "bienes_privados",
+          "personas",
+          "titulares",
+          "agrupaciones",
+          "cuadros",
+          "editados"
+        ],
+        "properties": {
+          "bienes_privados": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "personas": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "titulares": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "agrupaciones": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cuadros": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "editados": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bienes y personas editados después de la carga: esos cambios se perderían.",
+            "minimum": 0
+          }
+        }
+      },
       "ReglaDto": {
         "type": "object",
         "description": "Regla de mayoría.",
@@ -86028,7 +87494,10 @@
           "usuarios",
           "cuentas_nuevas",
           "empleados",
-          "novedades"
+          "novedades",
+          "residentes",
+          "mascotas",
+          "vehiculos"
         ],
         "properties": {
           "bienes_privados": {
@@ -86087,6 +87556,24 @@
             "type": "integer",
             "format": "int32",
             "description": "Importación de novedades de nómina: novedades de la planilla.",
+            "minimum": 0
+          },
+          "residentes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Importación del censo: residencias nuevas.",
+            "minimum": 0
+          },
+          "mascotas": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Importación de mascotas: mascotas nuevas.",
+            "minimum": 0
+          },
+          "vehiculos": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Importación de vehículos: vehículos nuevos.",
             "minimum": 0
           }
         }
@@ -86329,6 +87816,20 @@
           }
         }
       },
+      "ReversionImportacionPeticion": {
+        "type": "object",
+        "description": "Petición de reversión.",
+        "required": [
+          "motivo"
+        ],
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "description": "Por qué se revierte (queda guardado con la importación).",
+            "example": "Los coeficientes se cargaron redondeados"
+          }
+        }
+      },
       "RevertirPeticion": {
         "type": "object",
         "description": "Reverso de un comprobante.",
@@ -86415,6 +87916,36 @@
           "valido": {
             "type": "boolean",
             "description": "¿Se puede activar?"
+          }
+        }
+      },
+      "RevisionReversionRespuesta": {
+        "type": "object",
+        "description": "Lo que pasaría al revertir.",
+        "required": [
+          "registros",
+          "dependencias"
+        ],
+        "properties": {
+          "impedimento": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImpedimentoReversion",
+                "description": "Por qué no se puede revertir; nulo si se puede."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registros": {
+            "$ref": "#/components/schemas/RegistrosImportacionRespuesta"
+          },
+          "dependencias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DependenciaImportacionRespuesta"
+            }
           }
         }
       },
@@ -90263,6 +91794,25 @@
           }
         }
       },
+      "VistaPreviaCensoRespuesta": {
+        "type": "object",
+        "description": "Importación del censo con su vista previa.",
+        "required": [
+          "importacion",
+          "filas"
+        ],
+        "properties": {
+          "importacion": {
+            "$ref": "#/components/schemas/ImportacionRespuesta"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaCensoRespuesta"
+            }
+          }
+        }
+      },
       "VistaPreviaEmpleadosRespuesta": {
         "type": "object",
         "description": "Importación de empleados con su vista previa.",
@@ -90300,6 +91850,25 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ErrorLecturaRespuesta"
+            }
+          }
+        }
+      },
+      "VistaPreviaMascotasRespuesta": {
+        "type": "object",
+        "description": "Importación de mascotas con su vista previa.",
+        "required": [
+          "importacion",
+          "filas"
+        ],
+        "properties": {
+          "importacion": {
+            "$ref": "#/components/schemas/ImportacionRespuesta"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaMascotaImportadaRespuesta"
             }
           }
         }
@@ -90357,6 +91926,25 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FilaUsuarioPreviaRespuesta"
+            }
+          }
+        }
+      },
+      "VistaPreviaVehiculosRespuesta": {
+        "type": "object",
+        "description": "Importación de vehículos con su vista previa.",
+        "required": [
+          "importacion",
+          "filas"
+        ],
+        "properties": {
+          "importacion": {
+            "$ref": "#/components/schemas/ImportacionRespuesta"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaVehiculoImportadoRespuesta"
             }
           }
         }

@@ -209,6 +209,8 @@ esquema_enum! {
         "Estado de una cuenta: `activa`, `bloqueada` por la plataforma (no inicia sesión) o `eliminada` a pedido del titular.";
     EstadoImportacion = domain::importacion::EstadoImportacion,
         "Estado de una importación.";
+    ImpedimentoReversion = domain::importacion::ImpedimentoReversion,
+        "Por qué una importación no se puede revertir.";
     EstadoLinea = application::puertos::asambleas::EstadoLinea,
         "Estado operativo de una línea de WhatsApp.";
     EstadoLiquidacion = domain::publicidad::EstadoLiquidacion,

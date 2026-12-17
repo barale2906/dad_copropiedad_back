@@ -241,6 +241,24 @@ impl Api {
         (status, tipo, String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// GET de un archivo binario: estado, `Content-Type` y bytes.
+    pub async fn descargar(&self, uri: &str, token: &str) -> (StatusCode, String, Vec<u8>) {
+        let req = Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .expect("petición");
+        let res = self.router.clone().oneshot(req).await.expect("router");
+        let status = res.status();
+        let tipo = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.expect("cuerpo");
+        (status, tipo, bytes.to_vec())
+    }
+
     /// Envía un cuerpo binario (archivo) y devuelve el estado y el JSON de la respuesta.
     pub async fn subir(&self, uri: &str, token: &str, contenido: Vec<u8>) -> (StatusCode, Value) {
         let req = Request::post(uri)

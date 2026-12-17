@@ -332,7 +332,8 @@ pub struct CambiosBienPrivado {
     pub tipo: Option<TipoBienPrivado>,
     pub agrupacion_id: Option<AgrupacionId>,
     pub numero: Option<NumeroBienPrivado>,
-    /// Código propio. Si no viene y cambian el número o la agrupación, se recalcula.
+    /// Código nuevo. Si no viene se conserva el actual, aunque cambien el número o la
+    /// agrupación: el código nunca se vuelve a calcular.
     pub codigo: Option<CodigoBienPrivado>,
     pub piso: Option<i16>,
     pub area_privada_m2: Option<Decimal>,
@@ -363,7 +364,6 @@ where
         .bien(id)
         .await?
         .ok_or(AppError::NoEncontrado("bien privado"))?;
-    let recalcular = c.codigo.is_none() && (c.numero.is_some() || c.agrupacion_id.is_some());
     if let Some(v) = c.tipo {
         bien.tipo = v;
     }
@@ -388,18 +388,10 @@ where
     if let Some(v) = c.uso {
         bien.uso = v;
     }
+    // El código es la dirección de destino de las planillas: si se recalculara, el que queda
+    // libre podría pasar a otro bien y una planilla anterior cargaría datos en el equivocado.
     if let Some(codigo) = c.codigo {
         bien.codigo = codigo;
-    } else if recalcular {
-        let plantilla = plantilla(&mut tx).await?;
-        let agrupaciones = tx.agrupaciones().await?;
-        bien.codigo = calcular_codigo(
-            &plantilla,
-            &agrupaciones,
-            bien.agrupacion_id,
-            bien.numero.as_ref(),
-            None,
-        )?;
     }
     tx.actualizar_bien(&bien).await?;
     let detalle = DetalleAuditoria::vacio().con("codigo", bien.codigo.as_str())?;

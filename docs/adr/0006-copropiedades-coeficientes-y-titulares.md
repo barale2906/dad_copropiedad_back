@@ -19,7 +19,8 @@ bienes en hojas de cálculo.
   falta revisor fiscal (art. 56) o consejo (art. 53) en PH comerciales o mixtas.
 - **Nomenclatura**: cada bien tiene número y agrupación; su código único por PH se calcula con
   una plantilla de la PH (`{agrupacion}`, `{ruta}`, `{numero}`: `T3-506`, `3506`…) o lo escribe
-  la PH. Cambiar la plantilla no recalcula códigos existentes.
+  la PH. Cambiar la plantilla no recalcula códigos existentes;
+  cambiar el número o la agrupación de un bien tampoco (ADR 0027).
 - **Coeficientes versionados**: `cuadros_coeficientes` (`borrador → vigente → historico`) y
   `coeficientes_bien_privado`. Activar exige suma **exacta** = 1 con `Decimal`, todos los bienes
   activos y ninguna reunión instalada; se valida en el dominio y lo repiten triggers. Un índice

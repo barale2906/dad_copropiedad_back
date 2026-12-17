@@ -50,6 +50,7 @@ utoipa-scalar.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+calamine.workspace = true
 chrono.workspace = true
 sqlx.workspace = true
 

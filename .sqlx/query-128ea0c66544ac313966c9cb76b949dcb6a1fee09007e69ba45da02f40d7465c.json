@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, tipo, archivo_id, estado, total_filas, filas_validas, errores, resumen,\n                    creada_por, creada_en, aplicada_en\n             FROM importaciones WHERE id = $1",
+  "query": "SELECT id, tipo, archivo_id, estado, total_filas, filas_validas, errores, resumen,\n                    creada_por, creada_en, aplicada_en, revertida_en, motivo_reversion\n             FROM importaciones\n             WHERE tipo = $1 AND ($2::uuid IS NULL OR id < $2)\n             ORDER BY id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -123,11 +123,35 @@
             "name": "aplicada_en"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "revertida_en",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "importaciones",
+            "name": "revertida_en"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "motivo_reversion",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "importaciones",
+            "name": "motivo_reversion"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text",
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -141,8 +165,10 @@
       false,
       true,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "3818d29b8ed6df10370ec93cc14bca3e66909aed3c10b48c806d752cac61600c"
+  "hash": "128ea0c66544ac313966c9cb76b949dcb6a1fee09007e69ba45da02f40d7465c"
 }

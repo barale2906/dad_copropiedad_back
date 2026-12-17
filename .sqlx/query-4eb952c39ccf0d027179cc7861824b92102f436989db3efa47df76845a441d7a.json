@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                 count(*) FILTER (WHERE g.clase = 'bien_privado') AS \"bienes!\",\n                 count(*) FILTER (WHERE g.clase = 'persona') AS \"personas!\",\n                 count(*) FILTER (WHERE g.clase = 'titularidad') AS \"titulares!\",\n                 count(*) FILTER (WHERE g.clase = 'agrupacion') AS \"agrupaciones!\",\n                 count(*) FILTER (WHERE g.clase = 'cuadro') AS \"cuadros!\",\n                 count(*) FILTER (WHERE coalesce(p.actualizado_en, b.actualizado_en)\n                                        > i.aplicada_en) AS \"editados!\"\n               FROM importacion_registros g\n               JOIN importaciones i ON i.id = g.importacion_id\n               LEFT JOIN personas p ON g.clase = 'persona' AND p.id = g.registro_id\n               LEFT JOIN bienes_privados b ON g.clase = 'bien_privado' AND b.id = g.registro_id\n               WHERE g.importacion_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bienes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "personas!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "titulares!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "agrupaciones!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cuadros!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "editados!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4eb952c39ccf0d027179cc7861824b92102f436989db3efa47df76845a441d7a"
+}

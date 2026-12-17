@@ -14,7 +14,7 @@
 //! | `codigo` | no (se calcula con la plantilla de la PH) | `3506` |
 //! | `tipo` | no (`apartamento`) | `parqueadero` |
 //! | `area_m2` | no | `72,5` |
-//! | `coeficiente` | no | `0,5230 %` o `0.005230` |
+//! | `coeficiente` | no | porcentaje: `0,1755` (o `0,1755 %`) |
 //! | `propietario` | no | `Ana Pérez` |
 //! | `documento` | si viene `propietario` | `52123456` |
 //! | `telefono` | no | `573001234567` |
@@ -27,9 +27,14 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+pub mod censo;
+pub mod destino;
 pub mod empleados;
+pub mod mascotas;
 pub mod novedades;
+pub mod planilla;
 pub mod usuarios;
+pub mod vehiculos;
 
 use crate::{
     Coeficiente, DireccionCorreo, DominioError,
@@ -49,6 +54,12 @@ pub enum TipoImportacion {
     Empleados,
     /// Novedades de nómina (plan 16).
     NovedadesNomina,
+    /// Propietarios, residentes y persona principal de cada bien privado.
+    Censo,
+    /// Mascotas de cada bien privado.
+    Mascotas,
+    /// Vehículos de cada bien privado.
+    Vehiculos,
 }
 
 enum_texto!(TipoImportacion {
@@ -56,6 +67,9 @@ enum_texto!(TipoImportacion {
     Usuarios => "usuarios",
     Empleados => "empleados",
     NovedadesNomina => "novedades_nomina",
+    Censo => "censo",
+    Mascotas => "mascotas",
+    Vehiculos => "vehiculos",
 });
 
 /// Estado de una importación.
@@ -66,14 +80,35 @@ pub enum EstadoImportacion {
     Validada,
     /// Hay errores: se corrige el archivo y se sube otra vez.
     ConErrores,
-    /// Ya se aplicó (estado final).
+    /// Ya se aplicó.
     Aplicada,
+    /// Se aplicó y después se revirtió: lo que había creado ya no existe (estado final).
+    Revertida,
 }
 
 enum_texto!(EstadoImportacion {
     Validada => "validada",
     ConErrores => "con_errores",
     Aplicada => "aplicada",
+    Revertida => "revertida",
+});
+
+/// Por qué una importación no se puede revertir (ADR 0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpedimentoReversion {
+    /// No está aplicada: no hay nada que deshacer (o ya se revirtió).
+    NoAplicada,
+    /// Se cargó antes de que se anotara lo creado.
+    SinRegistro,
+    /// Algo posterior usa lo que creó, o su cuadro de coeficientes ya se activó.
+    ConDependencias,
+}
+
+enum_texto!(ImpedimentoReversion {
+    NoAplicada => "no_aplicada",
+    SinRegistro => "sin_registro",
+    ConDependencias => "con_dependencias",
 });
 
 /// Error de una fila de la planilla. `fila` cuenta desde 1 e incluye el encabezado (es la
@@ -147,6 +182,12 @@ impl Columna {
     }
 }
 
+/// Clave para comparar textos escritos a mano (nombre de una mascota, marca de un vehículo):
+/// sin importar mayúsculas, tildes ni espacios a los lados.
+pub fn clave_texto(texto: &str) -> String {
+    normalizar_encabezado(texto)
+}
+
 /// Normaliza un encabezado: minúsculas, sin tildes, espacios y guiones como `_`.
 pub(crate) fn normalizar_encabezado(texto: &str) -> String {
     texto
@@ -165,6 +206,17 @@ pub(crate) fn normalizar_encabezado(texto: &str) -> String {
             otro => otro,
         })
         .collect()
+}
+
+/// Porcentaje de titularidad de una celda: `50`, `50 %` o `33,3333`.
+pub(crate) fn porcentaje_desde_planilla(celda: &str) -> Option<Porcentaje> {
+    celda
+        .trim_end_matches('%')
+        .trim()
+        .replace(',', ".")
+        .parse::<Decimal>()
+        .ok()
+        .and_then(|d| Porcentaje::new(d).ok())
 }
 
 /// Posición de cada columna reconocida en la planilla.
@@ -262,11 +314,11 @@ impl Encabezados {
                 })
         });
         let coeficiente = leer(Columna::Coeficiente).and_then(|v| {
-            Coeficiente::desde_texto(v)
+            Coeficiente::desde_planilla(v)
                 .map_err(|_| {
                     error(
                         Columna::Coeficiente,
-                        "escriba un número como 0,5230 % o 0.005230",
+                        "escriba el porcentaje (0 a 100, máximo 6 decimales), p. ej. 0,1755",
                     )
                 })
                 .ok()
@@ -347,17 +399,10 @@ impl Encabezados {
         });
         let porcentaje = match porcentaje {
             None => Some(Porcentaje::CIEN),
-            Some(p) => p
-                .trim_end_matches('%')
-                .trim()
-                .replace(',', ".")
-                .parse::<Decimal>()
-                .ok()
-                .and_then(|d| Porcentaje::new(d).ok())
-                .or_else(|| {
-                    error(Columna::Porcentaje, "entre 0 y 100 con máximo 4 decimales");
-                    None
-                }),
+            Some(p) => porcentaje_desde_planilla(p).or_else(|| {
+                error(Columna::Porcentaje, "entre 0 y 100 con máximo 4 decimales");
+                None
+            }),
         };
         Some(TitularImportado {
             nombre: nombre?,
@@ -512,6 +557,14 @@ mod tests {
     }
 
     #[test]
+    fn el_coeficiente_sin_simbolo_es_un_porcentaje() {
+        let f = encabezados()
+            .fila(2, &fila(&["t3", "506", "", "", "0,1755"]))
+            .expect("válida");
+        assert_eq!(f.coeficiente.expect("coeficiente").valor(), dec!(0.001755));
+    }
+
+    #[test]
     fn fila_sin_propietario_es_valida() {
         let f = encabezados()
             .fila(3, &fila(&["", "P-01", "parqueadero"]))
@@ -530,7 +583,7 @@ mod tests {
                     "",
                     "castillo",
                     "-1",
-                    "2",
+                    "200",
                     "Ana",
                     "",
                     "12",

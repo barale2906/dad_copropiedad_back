@@ -2,9 +2,9 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use domain::{
-    ArchivoId, AutorizacionAccesoId, ConfiguracionAcceso, ConsentimientoBiometricoId,
-    CorrespondenciaId, CredencialId, CuentaId, EstadoCorrespondencia, EstadoCredencial,
-    EventoAccesoId, PuenteId, VisitaId,
+    ArchivoId, AutorizacionAccesoId, BienPrivadoId, ConfiguracionAcceso,
+    ConsentimientoBiometricoId, CorrespondenciaId, CredencialId, CuentaId, EstadoCorrespondencia,
+    EstadoCredencial, EventoAccesoId, PersonaId, PuenteId, VehiculoId, VisitaId,
 };
 
 use super::TransaccionEnMemoria;
@@ -61,6 +61,22 @@ fn pagina<T: Clone>(mut v: Vec<T>, p: SolicitudPagina, id: impl Fn(&T) -> uuid::
 }
 
 impl TransaccionEnMemoria {
+    fn revocar_credenciales(&mut self, afecta: impl Fn(TitularAcceso) -> bool) -> u32 {
+        let mut revocadas = 0;
+        for (c, _) in &mut self.datos.acceso.credenciales {
+            if afecta(c.titular)
+                && matches!(
+                    c.estado,
+                    EstadoCredencial::Activa | EstadoCredencial::Suspendida
+                )
+            {
+                c.estado = EstadoCredencial::Revocada;
+                revocadas += 1;
+            }
+        }
+        revocadas
+    }
+
     fn siguiente_version(&mut self) -> i64 {
         self.datos.acceso.version += 1;
         self.datos.acceso.version
@@ -72,6 +88,41 @@ impl TransaccionEnMemoria {
 }
 
 impl RepositorioAcceso for TransaccionEnMemoria {
+    async fn revocar_credenciales_sin_vinculo(
+        &mut self,
+        persona: PersonaId,
+        bien: BienPrivadoId,
+    ) -> AppResult<u32> {
+        let vinculado = |en: Option<BienPrivadoId>| {
+            self.datos.residencias.iter().any(|r| {
+                r.persona_id == persona
+                    && r.vigente_hasta.is_none()
+                    && en.is_none_or(|b| r.bien_privado_id == b)
+            }) || self.datos.titularidades.iter().any(|t| {
+                t.persona_id == persona
+                    && t.vigente_hasta.is_none()
+                    && en.is_none_or(|b| t.bien_privado_id == b)
+            })
+        };
+        let (en_la_ph, en_el_bien) = (vinculado(None), vinculado(Some(bien)));
+        let vehiculos: Vec<VehiculoId> = self
+            .datos
+            .vehiculos
+            .iter()
+            .filter(|v| !en_el_bien && v.persona_id == Some(persona))
+            .filter(|v| v.bien_privado_id == bien && v.vigente_hasta.is_none())
+            .map(|v| v.id)
+            .collect();
+        Ok(self.revocar_credenciales(|t| match t {
+            TitularAcceso::Persona(p) => p == persona && !en_la_ph,
+            TitularAcceso::Vehiculo(v) => vehiculos.contains(&v),
+        }))
+    }
+
+    async fn revocar_credenciales_de_vehiculo(&mut self, vehiculo: VehiculoId) -> AppResult<u32> {
+        Ok(self.revocar_credenciales(|t| t == TitularAcceso::Vehiculo(vehiculo)))
+    }
+
     async fn configuracion_acceso(&mut self) -> AppResult<ConfiguracionAcceso> {
         Ok(self.datos.acceso.configuracion.unwrap_or_default())
     }

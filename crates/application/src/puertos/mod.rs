@@ -74,7 +74,7 @@ pub use identidad::{
 pub use mantenimiento::RepositorioMantenimiento;
 pub use mensajeria::Mensajeria;
 pub use modulos::RepositorioModulos;
-pub use planillas::LectorPlanillas;
+pub use planillas::{GeneradorPlanillas, LectorPlanillas};
 pub use proteccion_datos::RepositorioProteccionDatos;
 pub use publicidad::{
     DirectorioPublicidad, RepositorioPublicidad, RepositorioPublicidadPlataforma,

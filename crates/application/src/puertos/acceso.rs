@@ -407,6 +407,23 @@ pub trait RepositorioAcceso: Send {
         c: &ConfiguracionAcceso,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
+    // --- Desvinculación ---
+
+    /// Revoca las credenciales que la persona ya no debe tener al dejar el bien: las suyas si no
+    /// le queda residencia ni titularidad en la copropiedad, y las de sus vehículos de ese bien si
+    /// ya no tiene vínculo con él. Devuelve cuántas revocó.
+    fn revocar_credenciales_sin_vinculo(
+        &mut self,
+        persona: PersonaId,
+        bien: BienPrivadoId,
+    ) -> impl Future<Output = AppResult<u32>> + Send;
+
+    /// Revoca las credenciales de un vehículo retirado (libera la placa). Devuelve cuántas.
+    fn revocar_credenciales_de_vehiculo(
+        &mut self,
+        vehiculo: VehiculoId,
+    ) -> impl Future<Output = AppResult<u32>> + Send;
+
     // --- Visitas ---
 
     /// Guarda una visita nueva.

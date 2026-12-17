@@ -255,6 +255,8 @@ where
             creada_por: ctx.actor_id,
             creada_en: reloj.ahora(),
             aplicada_en: None,
+            revertida_en: None,
+            motivo_reversion: None,
         };
         tx.insertar_importacion(&importacion).await?;
         let detalle = DetalleAuditoria::vacio()
@@ -318,6 +320,11 @@ where
         EstadoImportacion::Validada => {}
         EstadoImportacion::Aplicada => {
             return Err(AppError::Conflicto("la importación ya se aplicó".into()));
+        }
+        EstadoImportacion::Revertida => {
+            return Err(AppError::Conflicto(
+                "la importación se revirtió: suba el archivo de nuevo".into(),
+            ));
         }
         EstadoImportacion::ConErrores => {
             return Err(AppError::Conflicto(

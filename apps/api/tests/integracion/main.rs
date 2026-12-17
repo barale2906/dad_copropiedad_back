@@ -21,6 +21,7 @@ mod directorio_api;
 mod facturacion_api;
 mod gestion_api;
 mod identidad_api;
+mod importaciones_api;
 mod nomina_api;
 mod peticiones_invalidas;
 mod plataforma_entidades_api;

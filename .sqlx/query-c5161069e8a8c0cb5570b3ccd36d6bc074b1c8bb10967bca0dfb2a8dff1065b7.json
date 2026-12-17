@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE residencias SET es_responsable = TRUE\n             WHERE id = $1 AND vigente_hasta IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c5161069e8a8c0cb5570b3ccd36d6bc074b1c8bb10967bca0dfb2a8dff1065b7"
+}
