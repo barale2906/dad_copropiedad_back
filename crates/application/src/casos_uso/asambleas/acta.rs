@@ -2,7 +2,8 @@
 //! (asistencia con coeficientes, quórum por momento, cada pregunta con su resultado por
 //! coeficiente y por unidades, detalle nominal, morosos y su efecto, poderes y retiros). Sin
 //! firma electrónica: se suben las firmas escaneadas, la comisión la aprueba y se publica en el
-//! libro de actas. También genera la hoja de rótulos de código de barras.
+//! libro de actas. También genera la planilla de firmas de asistencia y la hoja de rótulos de
+//! código de barras.
 
 use domain::{
     ArchivoId, ClasificacionArchivo, EstadoActa, EstadoPregunta, EstadoReunion, NombreArchivo,
@@ -12,7 +13,7 @@ use domain::{
 use rust_decimal::prelude::ToPrimitive;
 
 use super::{
-    ACCION_ACTA, TxAsambleas, abrir, reunion_bloqueada, reunion_de,
+    ACCION_ACTA, ACCION_PLANILLA, TxAsambleas, abrir, reunion_bloqueada, reunion_de,
     votaciones::{elegidos_de, escrutinio_de, texto_decision},
     zona_de,
 };
@@ -22,9 +23,11 @@ use crate::{
     casos_uso::archivos::{ArchivoSubido, borrar_huerfano, nuevo_archivo, registrar_en},
     puertos::{
         AlmacenArchivos, GeneradorActas, RegistroAuditoria, Reloj, RepositorioArchivos,
-        RepositorioAsambleas, RepositorioCopropiedad, Transaccion, UnidadDeTrabajo,
+        RepositorioAsambleas, RepositorioCopropiedad, RepositorioPersonas, Transaccion,
+        UnidadDeTrabajo,
         actas::{
-            AsistenteActa, DatosActa, HojaRotulos, PreguntaActa, QuorumActa, VotoActa, hora_local,
+            AsistenteActa, DatosActa, FilaFirma, HojaRotulos, PlanillaFirmas, PreguntaActa,
+            QuorumActa, VotoActa, hora_local,
         },
         asambleas::Reunion,
     },
@@ -428,4 +431,72 @@ where
         .map(|n| domain::CodigoRotulo::numerado(prefijo, n, digitos).map(|c| c.as_str().to_owned()))
         .collect::<Result<Vec<_>, _>>()?;
     generador.rotulos(&HojaRotulos { titulo, codigos }).await
+}
+
+/// Planilla de asistencia para firmar en la sala, con el padrón fijado al convocar. Lleva
+/// nombres de propietarios, así que su generación se audita.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.registrar`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si la reunión no se ha convocado (no hay padrón) o se canceló.
+pub async fn planilla_firmas<U, G>(
+    unidad: &U,
+    generador: &G,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    id: ReunionId,
+) -> AppResult<Vec<u8>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+    G: GeneradorActas,
+{
+    ctx.exigir(Permiso::AsambleasRegistrar)?;
+    let planilla = {
+        let mut tx = abrir(unidad, reloj, ctx).await?;
+        let r = reunion_de(&mut tx, id).await?;
+        let padron = tx.padron(id).await?;
+        if padron.is_empty() || r.estado == EstadoReunion::Cancelada {
+            return Err(AppError::Conflicto(
+                "la planilla de firmas sale del padrón: convoque primero la reunión".into(),
+            ));
+        }
+        let tz = zona_de(&mut tx).await?;
+        let ficha = tx
+            .ficha()
+            .await?
+            .ok_or(AppError::NoEncontrado("copropiedad"))?;
+        let mut filas = Vec::with_capacity(padron.len());
+        for b in &padron {
+            let representante = match b.representante {
+                Some(p) => tx.persona(p).await?.map(|p| p.nombre),
+                None => None,
+            };
+            filas.push(FilaFirma {
+                bien: b.codigo.clone(),
+                coeficiente: format!(
+                    "{:.4}",
+                    b.coeficiente.valor() * rust_decimal::Decimal::ONE_HUNDRED
+                ),
+                representante: representante.unwrap_or_default(),
+            });
+        }
+        tx.registrar(EventoAuditoria::ok(
+            ACCION_PLANILLA,
+            "reunion",
+            id.as_uuid(),
+        ))
+        .await?;
+        tx.confirmar().await?;
+        PlanillaFirmas {
+            copropiedad: ficha.nombre,
+            reunion: r.titulo,
+            fecha: hora(r.fecha_programada, tz),
+            lugar: r.lugar.unwrap_or_default(),
+            filas,
+            generada: hora(reloj.ahora(), tz),
+        }
+    };
+    generador.planilla_firmas(&planilla).await
 }

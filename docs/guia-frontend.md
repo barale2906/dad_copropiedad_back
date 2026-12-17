@@ -384,7 +384,7 @@ los dos). El backend vuelve a exigir todo: si una acción visible responde 403
 | Administración | Cartera | `contabilidad_ph` | Saldos y edades (`cartera.ver`) · Liquidación (`cartera.liquidar`) · Recaudos (`tesoreria.recibos.registrar`) · Ajustes y acuerdos (`cartera.ajustar`) · Paz y salvo (`cartera.certificados.emitir`) · Presupuesto (`presupuesto.gestionar`) · Configuración (`cartera.configurar`) | `/copropiedades/{id}/cartera/…` |
 | Administración | Contabilidad, Tesorería, Tributario, Facturación | como en la empresa (abajo) | | `/entidades/{id}/…` |
 | Administración | Datos y usuarios | ninguno | Ficha (`copropiedad.datos.ver`) · Usuarios y roles (`roles.ver`) · Auditoría (`auditoria.ver`) · Protección de datos (`proteccion_datos.gestionar`) · Organizaciones y contratos (`organizaciones.vincular`, `contratos.gestionar`) · Archivo (`archivos.ver`) | `/copropiedades/{id}`, `/entidades/{id}/{roles,asignaciones,auditoria,archivos}`, `…/proteccion-datos`, `…/contratos-servicio` |
-| Salón social | Asambleas | `asambleas` | Reuniones y actas (`asambleas.ver`) · Convocar (`asambleas.convocar`) · Conducir y tablero en vivo (`asambleas.conducir`, `asambleas.ver`) · Mesa de registro (`asambleas.registrar`) · Voto presencial (`asambleas.votos.registrar`) | `…/asambleas/…` |
+| Salón social | Asambleas | `asambleas` | Una sola entrada: el listado de asambleas (`asambleas.ver`), en curso, próximas y anteriores. Cada asamblea muestra los pasos que permiten su estado y los permisos (ver «Asambleas y votaciones») | `…/asambleas/…` |
 | Salón social, piscina, cancha, gimnasio | Zonas comunes | `bienes_comunes` | Reservar (`reservas.crear`) · Disponibilidad (`bienes_comunes.ver`) · Aprobar reservas (`reservas.aprobar`) · Entregas y recibos (`reservas.entregas.registrar`) · Recursos y reglas (`bienes_comunes.ver`; editar con `bienes_comunes.editar`) · Restricciones (`reservas.restringir`) | `…/{recursos,reservas,restricciones-reserva}` |
 | Parqueaderos | Zonas comunes | `bienes_comunes` | Parqueaderos (`parqueaderos.ver`; asignar con `parqueaderos.asignar`) · Sorteos (`sorteos.gestionar`; ver con `bienes_comunes.ver`) | `…/{parqueaderos,sorteos}` |
 | Portería | Portería | `control_acceso` | Visitas (`acceso.registrar`, `acceso.visitantes.autorizar`) · Correspondencia (`acceso.correspondencia.entregar`, `acceso.registrar`) · Bitácora (`acceso.bitacora.ver`) · Minuta (`acceso.minuta.ver`, `acceso.minuta.registrar`) · Credenciales y autorizaciones (`acceso.credenciales.gestionar`) · Biometría (`acceso.biometria.enrolar`) · Puntos, puentes y configuración (`acceso.configurar`) | `…/{visitas,correspondencia,eventos-acceso,minuta,credenciales,autorizaciones-acceso,puntos-acceso,puentes,acceso}` |
@@ -636,12 +636,36 @@ que consulta; si lo intenta, 409 `conflicto`). Obligaciones
 periódicas desde un catálogo sugerido y su historial de cumplimientos. Tablero y alertas.
 
 ### Asambleas y votaciones (`asambleas`, módulo `asambleas`)
-Es el módulo con más reglas legales; siga este orden de pantallas:
+Es el módulo con más reglas legales. La pantalla de entrada es el **listado de asambleas** de la
+copropiedad y desde cada una se gestiona todo, con un icono por paso según el estado:
+
+| Estado | Pasos que se ofrecen (en negrita, el que sigue) |
+|---|---|
+| `borrador` | **Preparar y convocar** · Cancelar |
+| `convocada` | Convocatoria y reenvío · Planilla de firmas · **Iniciar la asamblea** · Cancelar |
+| `en_registro` | Convocatoria · Planilla · **Mesa de registro** · Tablero · Proyección · Reportes · Cancelar |
+| `instalada`, `suspendida` | Convocatoria · Planilla · Mesa · **Tablero** · Orden del día · Votaciones · Voto presencial · Proyección · Resultados · Reportes |
+| `cerrada` | Convocatoria · Resultados · **Acta** · Reportes |
+
+Las reuniones por escrito no tienen planilla, mesa de sala ni «Iniciar».
+
+**Desde la plataforma**, `GET /plataforma/asambleas?grupo=en_curso|proximas|pasadas&q=`
+(`plataforma.copropiedades.ver`) lista las de todos los clientes. Para gestionar una se entra a
+su copropiedad y se usan las mismas pantallas, con los permisos y la auditoría de allí (sin
+roles en el cliente hace falta un acceso de soporte, que es de solo lectura).
+
+El orden de la gestión es:
 
 1. **Preparación**: crear la reunión (`TipoReunion`, modalidad, configuración: poderes por
    apoderado, `EfectoMora`, `BaseComputo`, temporizador) → orden del día (`…/puntos`) → anexos →
    preguntas en borrador (`TipoPregunta`, `TipoVoto` nominal o reservado).
 2. **Convocatoria** (`…/convocatoria`): fija el **padrón** y ya no cambia; envía WhatsApp y correo.
+   La antelación de 15 días de las ordinarias (art. 39) **no bloquea** y la interfaz solo la menciona como nota discreta (sin advertencias); queda
+   en la auditoría. Solo se rechaza una fecha que ya pasó (422). `…/convocatoria/reenvio` vuelve a
+   enviarla a los representantes del padrón (solo `convocada` o `en_registro`).
+   `…/planilla-firmas` (`asambleas.registrar`) entrega el PDF para firmar la asistencia, con las
+   casillas de autorización de envío por WhatsApp, correo u otro medio (quedan en el papel: no se
+   registran solas en protección de datos).
    Constancias de envío con su acuse en `…/convocatoria/constancias`. Morosos: `PUT …/morosos` o
    planilla, después de convocar y antes de instalar.
 3. **Registro** (`…/transiciones` a `en_registro`): la mesa busca en `…/mesa` por código de bien o

@@ -1273,6 +1273,101 @@
         ]
       }
     },
+    "/api/v1/plataforma/asambleas": {
+      "get": {
+        "tags": [
+          "plataforma"
+        ],
+        "summary": "Asambleas pasadas, en curso y próximas de todos los clientes. Solo lista: gestionarlas\nexige permisos en cada copropiedad.",
+        "operationId": "plataforma_listar_asambleas",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Fragmento del nombre de la copropiedad.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grupo",
+            "in": "query",
+            "description": "`en_curso`, `proximas` o `pasadas`; sin él, todas.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Grupo de reuniones para hacerles seguimiento: `en_curso` (en registro, instalada o suspendida), `proximas` (en preparación o convocada) y `pasadas` (cerrada o cancelada).",
+              "enum": [
+                "en_curso",
+                "proximas",
+                "pasadas"
+              ]
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "description": "Elementos por página (1–200; 50 si se omite).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            },
+            "example": 50
+          },
+          {
+            "name": "despues",
+            "in": "query",
+            "description": "Cursor: el valor `siguiente` de la página anterior. Se omite para la primera página.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asambleas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaRespuesta_AsambleaPlataformaRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `plataforma.copropiedades.ver` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/plataforma/entidades/{entidad_id}": {
       "get": {
         "tags": [
@@ -29938,7 +30033,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Convoca: fija el padrón (cuadro de coeficientes vigente y representantes) y envía la\nconvocatoria por WhatsApp y correo con constancia. Ordinarias de primera convocatoria: al\nmenos 15 días calendario de antelación (art. 39).",
+        "summary": "Convoca: fija el padrón (cuadro de coeficientes vigente y representantes) y envía la\nconvocatoria por WhatsApp y correo con constancia. La antelación legal de las ordinarias\n(15 días calendario, art. 39) no bloquea: queda en la auditoría cuántos días hubo.",
         "operationId": "asambleas_convocar",
         "parameters": [
           {
@@ -30024,7 +30119,115 @@
             }
           },
           "422": {
-            "description": "Antelación, orden del día o coeficientes (`validacion`)",
+            "description": "Fecha pasada, orden del día o coeficientes (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/convocatoria/reenvio": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Vuelve a enviar la convocatoria a los representantes del padrón y deja nuevas constancias.",
+        "operationId": "asambleas_reenviar_convocatoria",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvocarPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reenviada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvocatoriaRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No está convocada o ya se instaló (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Sin canal elegido (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -33119,6 +33322,99 @@
           },
           "422": {
             "description": "Cantidad o prefijo inválidos (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/planilla-firmas": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Planilla de firmas de asistencia (PDF): el padrón de la reunión, con espacio para firmar.",
+        "operationId": "asambleas_planilla_firmas",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sin convocar o cancelada (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -60455,6 +60751,63 @@
           }
         }
       },
+      "AsambleaPlataformaRespuesta": {
+        "type": "object",
+        "description": "Asamblea de un cliente, para seguirla desde el centro de operación.",
+        "required": [
+          "id",
+          "entidad_id",
+          "entidad",
+          "zona_horaria",
+          "titulo",
+          "tipo",
+          "modalidad",
+          "convocatoria",
+          "estado",
+          "acta_estado",
+          "fecha_programada"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entidad_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Copropiedad: para gestionar la asamblea se entra a ella."
+          },
+          "entidad": {
+            "type": "string"
+          },
+          "zona_horaria": {
+            "type": "string",
+            "description": "Zona IANA en que se muestra la fecha."
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoReunion"
+          },
+          "modalidad": {
+            "$ref": "#/components/schemas/Modalidad"
+          },
+          "convocatoria": {
+            "$ref": "#/components/schemas/Convocatoria"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoReunion"
+          },
+          "acta_estado": {
+            "$ref": "#/components/schemas/EstadoActa"
+          },
+          "fecha_programada": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AsientoRespuesta": {
         "type": "object",
         "description": "Asiento validado (previsualización).",
@@ -79496,6 +79849,84 @@
                   "$ref": "#/components/schemas/ClasificacionArchivo"
                 },
                 "creado_en": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            },
+            "description": "Elementos de esta página."
+          },
+          "siguiente": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Cursor para pedir la página siguiente (`despues=<siguiente>`); `null` si es la última."
+          }
+        }
+      },
+      "PaginaRespuesta_AsambleaPlataformaRespuesta": {
+        "type": "object",
+        "description": "Página de resultados de un listado.",
+        "required": [
+          "datos"
+        ],
+        "properties": {
+          "datos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Asamblea de un cliente, para seguirla desde el centro de operación.",
+              "required": [
+                "id",
+                "entidad_id",
+                "entidad",
+                "zona_horaria",
+                "titulo",
+                "tipo",
+                "modalidad",
+                "convocatoria",
+                "estado",
+                "acta_estado",
+                "fecha_programada"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "entidad_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Copropiedad: para gestionar la asamblea se entra a ella."
+                },
+                "entidad": {
+                  "type": "string"
+                },
+                "zona_horaria": {
+                  "type": "string",
+                  "description": "Zona IANA en que se muestra la fecha."
+                },
+                "titulo": {
+                  "type": "string"
+                },
+                "tipo": {
+                  "$ref": "#/components/schemas/TipoReunion"
+                },
+                "modalidad": {
+                  "$ref": "#/components/schemas/Modalidad"
+                },
+                "convocatoria": {
+                  "$ref": "#/components/schemas/Convocatoria"
+                },
+                "estado": {
+                  "$ref": "#/components/schemas/EstadoReunion"
+                },
+                "acta_estado": {
+                  "$ref": "#/components/schemas/EstadoActa"
+                },
+                "fecha_programada": {
                   "type": "string",
                   "format": "date-time"
                 }

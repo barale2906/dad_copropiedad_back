@@ -9,19 +9,20 @@ use application::{
         RegistroAuditoria, RegistroOutbox, RepositorioCuentas, RepositorioOrganizaciones,
         RepositorioPlataforma, RepositorioSesiones, Transaccion, UnidadDeTrabajoPlataforma,
         identidad::{
-            AccesoSoporte, AsignacionPlataforma, CambiosFicha, CodigoVerificacion,
+            AccesoSoporte, AsambleaResumen, AsignacionPlataforma, CambiosFicha, CodigoVerificacion,
             ConsumoDocumentos, CopropiedadResumen, Cuenta, EntidadResumen, FichaOrganizacion,
-            FiltroEntidades, HashesTokens, Membresia, Organizacion, PropositoCodigo, Reclamacion,
-            Rol, Sesion,
+            FiltroAsambleas, FiltroEntidades, HashesTokens, Membresia, Organizacion,
+            PropositoCodigo, Reclamacion, Rol, Sesion,
         },
     },
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    Ambito, AsignacionRolId, ConjuntoPermisos, CuentaId, DireccionCorreo, EstadoCopropiedad,
-    EstadoCuenta, EstadoOrganizacion, EstadoReclamacion, Identificador, NaturalezaOrganizacion,
-    Nit, NombreUsuario, OrganizacionId, Permiso, ReclamacionId, RolId, RolOrganizacion, SesionId,
-    TenantId, TipoEntidad, TipoOrganizacion, permisos::CODIGO_SUPERUSUARIO,
+    Ambito, AsignacionRolId, ConjuntoPermisos, Convocatoria, CuentaId, DireccionCorreo, EstadoActa,
+    EstadoCopropiedad, EstadoCuenta, EstadoOrganizacion, EstadoReclamacion, EstadoReunion,
+    GrupoReunion, Identificador, Modalidad, NaturalezaOrganizacion, Nit, NombreUsuario,
+    OrganizacionId, Permiso, ReclamacionId, ReunionId, RolId, RolOrganizacion, SesionId, TenantId,
+    TipoEntidad, TipoOrganizacion, TipoReunion, permisos::CODIGO_SUPERUSUARIO,
 };
 use sqlx::{PgPool, Postgres};
 use uuid::Uuid;
@@ -725,6 +726,48 @@ impl RepositorioPlataforma for TransaccionPlataformaPg {
         .collect::<AppResult<Vec<_>>>()?;
         Ok(application::Pagina::desde_filas(filas, pagina, |e| {
             e.id.as_uuid()
+        }))
+    }
+
+    async fn asambleas(
+        &mut self,
+        filtro: &FiltroAsambleas,
+        pagina: application::SolicitudPagina,
+    ) -> AppResult<application::Pagina<AsambleaResumen>> {
+        let filas = sqlx::query!(
+            r#"SELECT id AS "id!", entidad_id AS "entidad_id!", entidad AS "entidad!",
+                      zona_horaria AS "zona_horaria!", titulo AS "titulo!", tipo AS "tipo!",
+                      modalidad AS "modalidad!", convocatoria AS "convocatoria!",
+                      estado AS "estado!", acta_estado AS "acta_estado!",
+                      fecha_programada AS "fecha_programada!"
+               FROM asambleas_plataforma($1, $2, $3, $4)"#,
+            filtro.texto.as_deref().map(patron_like),
+            filtro.grupo.map(GrupoReunion::as_str),
+            pagina.despues(),
+            i32::try_from(pagina.filas_a_consultar()).unwrap_or(i32::MAX),
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| {
+            Ok(AsambleaResumen {
+                id: ReunionId::from_uuid(f.id),
+                entidad_id: TenantId::from_uuid(f.entidad_id),
+                entidad: f.entidad,
+                zona_horaria: f.zona_horaria,
+                titulo: f.titulo,
+                tipo: TipoReunion::try_from(f.tipo.as_str())?,
+                modalidad: Modalidad::try_from(f.modalidad.as_str())?,
+                convocatoria: Convocatoria::try_from(f.convocatoria.as_str())?,
+                estado: EstadoReunion::try_from(f.estado.as_str())?,
+                acta_estado: EstadoActa::try_from(f.acta_estado.as_str())?,
+                fecha_programada: f.fecha_programada,
+            })
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+        Ok(application::Pagina::desde_filas(filas, pagina, |a| {
+            a.id.as_uuid()
         }))
     }
 

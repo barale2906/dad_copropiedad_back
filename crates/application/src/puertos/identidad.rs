@@ -12,11 +12,12 @@ use std::future::Future;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    Ambito, AsignacionRolId, ConjuntoPermisos, ContrasenaNueva, ContratoServicioId, CuentaId,
-    DireccionCorreo, EstadoContrato, EstadoCopropiedad, EstadoCuenta, EstadoOrganizacion,
-    EstadoReclamacion, Identificador, NaturalezaOrganizacion, Nit, NombreUsuario, OrganizacionId,
-    OrigenAsignacion, ReclamacionId, RolId, RolOrganizacion, SesionId, TenantId, TipoEntidad,
-    TipoOrganizacion,
+    Ambito, AsignacionRolId, ConjuntoPermisos, ContrasenaNueva, ContratoServicioId, Convocatoria,
+    CuentaId, DireccionCorreo, EstadoActa, EstadoContrato, EstadoCopropiedad, EstadoCuenta,
+    EstadoOrganizacion, EstadoReclamacion, EstadoReunion, GrupoReunion, Identificador, Modalidad,
+    NaturalezaOrganizacion, Nit, NombreUsuario, OrganizacionId, OrigenAsignacion, ReclamacionId,
+    ReunionId, RolId, RolOrganizacion, SesionId, TenantId, TipoEntidad, TipoOrganizacion,
+    TipoReunion,
 };
 use uuid::Uuid;
 
@@ -464,6 +465,32 @@ pub struct EntidadResumen {
     pub modulos: Vec<String>,
 }
 
+/// Reunión de una copropiedad vista desde el centro de operación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsambleaResumen {
+    pub id: ReunionId,
+    pub entidad_id: TenantId,
+    /// Nombre de la copropiedad.
+    pub entidad: String,
+    /// Zona IANA en que se muestra la fecha.
+    pub zona_horaria: String,
+    pub titulo: String,
+    pub tipo: TipoReunion,
+    pub modalidad: Modalidad,
+    pub convocatoria: Convocatoria,
+    pub estado: EstadoReunion,
+    pub acta_estado: EstadoActa,
+    pub fecha_programada: DateTime<Utc>,
+}
+
+/// Filtro de las asambleas de todos los clientes (los campos `None` no filtran).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FiltroAsambleas {
+    /// Fragmento del nombre de la copropiedad (sin tildes ni mayúsculas).
+    pub texto: Option<String>,
+    pub grupo: Option<GrupoReunion>,
+}
+
 /// Filtro del listado de entidades de la plataforma (los campos `None` no filtran).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FiltroEntidades {
@@ -507,6 +534,14 @@ pub trait RepositorioPlataforma: Send {
         pagina: crate::SolicitudPagina,
         ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<crate::Pagina<EntidadResumen>>> + Send;
+
+    /// Asambleas de todas las copropiedades, por cursor. Las próximas van de la más cercana a
+    /// la más lejana; las demás, de la más reciente hacia atrás.
+    fn asambleas(
+        &mut self,
+        filtro: &FiltroAsambleas,
+        pagina: crate::SolicitudPagina,
+    ) -> impl Future<Output = AppResult<crate::Pagina<AsambleaResumen>>> + Send;
 
     /// Guarda un acceso de soporte.
     fn insertar_acceso_soporte(

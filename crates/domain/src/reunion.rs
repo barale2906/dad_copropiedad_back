@@ -1,7 +1,7 @@
 //! Reunión de la asamblea general de propietarios (Ley 675 de 2001, arts. 37–49): ciclo de
 //! vida, modalidad, configuración por asamblea y plazos legales de la convocatoria.
 
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{DominioError, calendario};
@@ -97,6 +97,25 @@ impl EstadoReunion {
         )
     }
 }
+
+/// Grupo de reuniones para hacerles seguimiento: las del momento, las que vienen y las que ya
+/// terminaron.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrupoReunion {
+    /// En registro, instalada o suspendida.
+    EnCurso,
+    /// En preparación o convocada.
+    Proximas,
+    /// Cerrada o cancelada.
+    Pasadas,
+}
+
+enum_texto!(GrupoReunion {
+    EnCurso => "en_curso",
+    Proximas => "proximas",
+    Pasadas => "pasadas",
+});
 
 /// Tipo de reunión según la Ley 675 (art. 39).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -261,7 +280,9 @@ enum_texto!(TipoDocumentoReunion {
     Otro => "otro",
 });
 
-/// Días calendario mínimos entre la convocatoria y una reunión ordinaria (art. 39).
+/// Días calendario que la ley pide entre la convocatoria y una reunión ordinaria (art. 39).
+/// Es **informativo**: el sistema no impide convocar con menos (la administración responde por
+/// la convocatoria); queda en la auditoría cuántos días hubo.
 pub const ANTELACION_ORDINARIA_DIAS: u64 = 15;
 /// Plazo máximo para responder una consulta por escrito (art. 43: un mes).
 pub const MESES_CONSULTA_ESCRITA: u32 = 1;
@@ -271,7 +292,7 @@ pub const HORA_LEGAL: NaiveTime = match NaiveTime::from_hms_opt(20, 0, 0) {
     None => NaiveTime::MIN,
 };
 
-/// Antelación mínima legal para convocar. `None` = la fija el reglamento (extraordinarias).
+/// Antelación legal para convocar. `None` = la fija el reglamento (extraordinarias).
 pub const fn antelacion_minima_dias(tipo: TipoReunion) -> Option<u64> {
     match tipo {
         TipoReunion::Ordinaria => Some(ANTELACION_ORDINARIA_DIAS),
@@ -279,18 +300,15 @@ pub const fn antelacion_minima_dias(tipo: TipoReunion) -> Option<u64> {
     }
 }
 
-/// ¿Se respeta la antelación mínima entre `convocada_el` y `reunion_el` (fechas locales)?
-pub fn antelacion_suficiente(
-    tipo: TipoReunion,
-    convocada_el: NaiveDate,
-    reunion_el: NaiveDate,
-) -> bool {
-    match antelacion_minima_dias(tipo) {
-        Some(dias) => convocada_el
-            .checked_add_days(Days::new(dias))
-            .is_some_and(|minimo| reunion_el >= minimo),
-        None => reunion_el >= convocada_el,
-    }
+/// Días calendario entre la convocatoria y la reunión (fechas locales); negativo si la fecha
+/// de la reunión ya pasó.
+pub fn dias_de_antelacion(convocada_el: NaiveDate, reunion_el: NaiveDate) -> i64 {
+    (reunion_el - convocada_el).num_days()
+}
+
+/// ¿Los `dias` de antelación cumplen lo que pide la ley para ese tipo de reunión?
+pub fn cumple_antelacion_legal(tipo: TipoReunion, dias: i64) -> bool {
+    antelacion_minima_dias(tipo).is_none_or(|minimo| u64::try_from(dias).is_ok_and(|d| d >= minimo))
 }
 
 /// Fecha y hora local de la reunión de segunda convocatoria cuando la de primera no tuvo
@@ -383,28 +401,14 @@ mod tests {
     }
 
     #[test]
-    fn antelacion_de_quince_dias_en_ordinarias() {
+    fn la_antelacion_se_mide_y_solo_la_ordinaria_tiene_minimo_legal() {
         let convocada = fecha(2027, 3, 1);
-        assert!(antelacion_suficiente(
-            TipoReunion::Ordinaria,
-            convocada,
-            fecha(2027, 3, 16)
-        ));
-        assert!(!antelacion_suficiente(
-            TipoReunion::Ordinaria,
-            convocada,
-            fecha(2027, 3, 15)
-        ));
-        assert!(antelacion_suficiente(
-            TipoReunion::Extraordinaria,
-            convocada,
-            fecha(2027, 3, 2)
-        ));
-        assert!(!antelacion_suficiente(
-            TipoReunion::Extraordinaria,
-            convocada,
-            fecha(2027, 2, 28)
-        ));
+        assert_eq!(dias_de_antelacion(convocada, fecha(2027, 3, 16)), 15);
+        assert_eq!(dias_de_antelacion(convocada, convocada), 0);
+        assert_eq!(dias_de_antelacion(convocada, fecha(2027, 2, 28)), -1);
+        assert!(cumple_antelacion_legal(TipoReunion::Ordinaria, 15));
+        assert!(!cumple_antelacion_legal(TipoReunion::Ordinaria, 14));
+        assert!(cumple_antelacion_legal(TipoReunion::Extraordinaria, 0));
     }
 
     #[test]

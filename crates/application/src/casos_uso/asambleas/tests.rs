@@ -18,8 +18,9 @@ use super::{
         registrar_reingreso, registrar_salida, votar_con_papeleta,
     },
     reuniones::{
-        DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, convocar,
-        convocar_segunda, crear_reunion, guardar_punto, instalar,
+        DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
+        constancias_convocatoria, convocar, convocar_segunda, crear_reunion, guardar_punto,
+        instalar, reenviar_convocatoria,
     },
     votaciones::{
         DefinicionPregunta, NuevaOpcion, SolicitudVoto, Votante, abrir_pregunta, aplicar_eleccion,
@@ -327,11 +328,10 @@ async fn convocar_toma_el_padron_y_deja_constancia_de_cada_envio() {
     )));
 }
 
-#[tokio::test]
-async fn convocar_exige_antelacion_de_quince_dias_y_orden_del_dia() {
-    let e = entorno();
+/// Crea una ordinaria presencial para dentro de `en` y con un punto en el orden del día.
+async fn borrador_con_punto(e: &Entorno, en: Duration) -> Reunion {
     let mut n = nueva(Modalidad::Presencial, ConfiguracionReunion::default());
-    n.fecha_programada = ahora() + Duration::days(10);
+    n.fecha_programada = ahora() + en;
     let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
         .await
         .expect("crea");
@@ -349,15 +349,40 @@ async fn convocar_exige_antelacion_de_quince_dias_y_orden_del_dia() {
     )
     .await
     .expect("punto");
-    let err = convocar(
+    r
+}
+
+#[tokio::test]
+async fn convoca_una_ordinaria_con_horas_de_antelacion() {
+    let e = entorno();
+    let r = borrador_con_punto(&e, Duration::hours(3)).await;
+
+    let c = convocar(
         &e.unidad,
         &reloj(),
         &e.ctx,
         r.id,
         EnvioConvocatoriaOpciones::default(),
     )
+    .await
+    .expect("convoca");
+
+    assert_eq!(c.reunion.estado, EstadoReunion::Convocada);
+}
+
+#[tokio::test]
+async fn no_convoca_una_reunion_con_fecha_pasada_ni_sin_orden_del_dia() {
+    let e = entorno();
+    let pasada = borrador_con_punto(&e, Duration::days(-2)).await;
+    let err = convocar(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        pasada.id,
+        EnvioConvocatoriaOpciones::default(),
+    )
     .await;
-    assert!(matches!(err, Err(AppError::Validacion(m)) if m.contains("15 días")));
+    assert!(matches!(err, Err(AppError::Validacion(m)) if m.contains("ya pasó")));
 
     let r = crear_reunion(
         &e.unidad,
@@ -376,6 +401,42 @@ async fn convocar_exige_antelacion_de_quince_dias_y_orden_del_dia() {
     )
     .await;
     assert!(matches!(err, Err(AppError::Validacion(m)) if m.contains("orden del día")));
+}
+
+#[tokio::test]
+async fn reenvia_la_convocatoria_a_los_representantes_del_padron() {
+    let e = entorno();
+    let r = borrador_con_punto(&e, Duration::days(1)).await;
+    let envio = EnvioConvocatoriaOpciones::default();
+    let antes = reenviar_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id, envio).await;
+    assert!(
+        matches!(antes, Err(AppError::Conflicto(_))),
+        "sin convocar no hay qué reenviar"
+    );
+    let primera = convocar(&e.unidad, &reloj(), &e.ctx, r.id, envio)
+        .await
+        .expect("convoca");
+
+    let otra = reenviar_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id, envio)
+        .await
+        .expect("reenvía");
+
+    assert_eq!(otra.envios_whatsapp, primera.envios_whatsapp);
+    assert_eq!(otra.envios_correo, primera.envios_correo);
+    assert_eq!(otra.bienes_padron, primera.bienes_padron);
+    let constancias = constancias_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("constancias");
+    assert_eq!(
+        constancias.len() as u32,
+        2 * (primera.envios_whatsapp + primera.envios_correo)
+    );
+    let ninguno = EnvioConvocatoriaOpciones {
+        whatsapp: false,
+        correo: false,
+    };
+    let err = reenviar_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id, ninguno).await;
+    assert!(matches!(err, Err(AppError::Validacion(_))));
 }
 
 #[tokio::test]

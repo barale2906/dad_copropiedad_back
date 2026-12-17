@@ -35,6 +35,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(avanzar))
         .routes(routes!(libro))
         .routes(routes!(rotulos))
+        .routes(routes!(planilla_firmas))
         .routes(routes!(asistencia))
         .routes(routes!(votos))
         .routes(routes!(canales))
@@ -238,6 +239,35 @@ pub async fn rotulos(
     )
     .await?;
     Ok(pdf("attachment; filename=\"rotulos.pdf\"", bytes))
+}
+
+/// Planilla de firmas de asistencia (PDF): el padrón de la reunión, con espacio para firmar.
+#[utoipa::path(
+    get,
+    path = "/asambleas/{reunion_id}/planilla-firmas",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
+    responses(
+        (status = OK, description = "PDF", content_type = "application/pdf", body = Vec<u8>),
+        (status = CONFLICT, description = "Sin convocar o cancelada (`conflicto`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn planilla_firmas(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Response> {
+    let bytes = uc::planilla_firmas(
+        &state.unidad,
+        &state.actas,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+    )
+    .await?;
+    Ok(pdf("attachment; filename=\"planilla-firmas.pdf\"", bytes))
 }
 
 /// Formato de un reporte.

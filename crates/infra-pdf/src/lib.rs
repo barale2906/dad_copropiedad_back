@@ -18,7 +18,7 @@ use application::{
     AppError, AppResult,
     puertos::{
         GeneradorActas,
-        actas::{DatosActa, HojaRotulos, TablaPdf},
+        actas::{DatosActa, HojaRotulos, PlanillaFirmas, TablaPdf},
     },
 };
 use serde_json::json;
@@ -28,6 +28,7 @@ pub use qr::GeneradorQrPng;
 
 const PLANTILLA_ACTA: &str = include_str!("../plantillas/acta.typ");
 const PLANTILLA_ROTULOS: &str = include_str!("../plantillas/rotulos.typ");
+const PLANTILLA_FIRMAS: &str = include_str!("../plantillas/firmas.typ");
 const PLANTILLA_TABLA: &str = include_str!("../plantillas/tabla.typ");
 
 /// Generador de PDF con Typst.
@@ -69,6 +70,14 @@ impl GeneradorActas for GeneradorTypst {
         .await
     }
 
+    async fn planilla_firmas(&self, planilla: &PlanillaFirmas) -> AppResult<Vec<u8>> {
+        compilar(
+            PLANTILLA_FIRMAS,
+            serde_json::to_value(planilla).map_err(AppError::infra)?,
+        )
+        .await
+    }
+
     async fn tabla(&self, tabla: &TablaPdf) -> AppResult<Vec<u8>> {
         let mut datos = serde_json::to_value(tabla).map_err(AppError::infra)?;
         if let Some(texto) = &tabla.qr {
@@ -83,6 +92,8 @@ impl GeneradorActas for GeneradorTypst {
 mod tests {
     use application::puertos::actas::{AsistenteActa, PreguntaActa, QuorumActa, VotoActa};
     use rust_decimal::Decimal;
+
+    use application::puertos::actas::FilaFirma;
 
     use super::*;
 
@@ -206,6 +217,31 @@ mod tests {
             GeneradorTypst.rotulos(&hoja).await,
             Err(AppError::Validacion(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn genera_la_planilla_de_firmas_de_varias_paginas() {
+        let planilla = PlanillaFirmas {
+            copropiedad: "Conjunto Alameda".into(),
+            reunion: "Asamblea ordinaria #1".into(),
+            fecha: "2027-03-20 18:00".into(),
+            lugar: String::new(),
+            filas: (1..=60)
+                .map(|i| FilaFirma {
+                    bien: format!("T1-{i}"),
+                    coeficiente: "1.6667".into(),
+                    representante: "Ana Dueña *x*".into(),
+                })
+                .collect(),
+            generada: "2027-03-20 10:00".into(),
+        };
+
+        let pdf = GeneradorTypst
+            .planilla_firmas(&planilla)
+            .await
+            .expect("compila");
+
+        assert!(pdf.starts_with(b"%PDF-"));
     }
 
     #[tokio::test]
