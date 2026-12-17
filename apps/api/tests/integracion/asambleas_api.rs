@@ -487,6 +487,90 @@ async fn hoja_de_rotulos_en_pdf(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn convoca_con_poca_antelacion_reenvia_y_genera_la_planilla_de_firmas(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    let r = ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Ordinaria urgente", "tipo": "ordinaria", "modalidad": "presencial",
+            "fecha_programada": fecha, "lugar": "Salón comunal"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let r = id(&r);
+    let planilla = format!("{}/asambleas/{r}/planilla-firmas", ph.base);
+    let (s, _, _) = ph.api.descargar(&planilla, &ph.admin).await;
+    assert_eq!(s, StatusCode::CONFLICT, "sin convocar no hay padrón");
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/puntos"),
+        Some(json!({ "orden": 1, "titulo": "Quórum" })),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    for ruta in ["convocatoria", "convocatoria/reenvio"] {
+        let c = ok(
+            &ph,
+            Method::POST,
+            &format!("/asambleas/{r}/{ruta}"),
+            Some(json!({})),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(c["envios_whatsapp"], 2, "{ruta}");
+    }
+
+    let (s, tipo, pdf) = ph.api.descargar(&planilla, &ph.admin).await;
+    assert_eq!((s, tipo.as_str()), (StatusCode::OK, "application/pdf"));
+    assert!(pdf.starts_with(b"%PDF-"));
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_centro_de_operacion_lista_las_asambleas_de_todos_los_clientes(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 1, "1").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(20)).to_rfc3339();
+    ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Extraordinaria de obras", "tipo": "extraordinaria",
+            "modalidad": "virtual", "fecha_programada": fecha, "enlace_video": "https://v.co/a"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let listar = |filtro: &str, token: String| {
+        let ruta = format!("/api/v1/plataforma/asambleas{filtro}");
+        let api = &ph.api;
+        async move { api.pedir(Method::GET, &ruta, Some(&token), None).await }
+    };
+
+    let (s, v) = listar("?grupo=proximas", ph.root.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["datos"][0]["titulo"], "Extraordinaria de obras");
+    assert_eq!(v["datos"][0]["entidad_id"], ph.id.as_str());
+    assert_eq!(v["datos"][0]["estado"], "borrador");
+    let (_, v) = listar("?grupo=en_curso", ph.root.clone()).await;
+    assert_eq!(v["datos"], json!([]));
+    let (_, v) = listar("?q=no-existe", ph.root.clone()).await;
+    assert_eq!(v["datos"], json!([]));
+
+    let (s, _) = listar("", ph.admin.clone()).await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "el administrador de una PH no ve las de los demás"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn el_tablero_en_vivo_exige_sesion(pool: PgPool) {
     let (ph, _, _) = ph_con_bienes(pool, 1, "1").await;
     let r = Uuid::now_v7();

@@ -53,6 +53,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(agregar_documento))
         .routes(routes!(quitar_documento))
         .routes(routes!(convocar))
+        .routes(routes!(reenviar_convocatoria))
         .routes(routes!(constancias))
         .routes(routes!(segunda_convocatoria))
         .routes(routes!(transicionar))
@@ -509,8 +510,8 @@ impl From<ResultadoConvocatoria> for ConvocatoriaRespuesta {
 }
 
 /// Convoca: fija el padrón (cuadro de coeficientes vigente y representantes) y envía la
-/// convocatoria por WhatsApp y correo con constancia. Ordinarias de primera convocatoria: al
-/// menos 15 días calendario de antelación (art. 39).
+/// convocatoria por WhatsApp y correo con constancia. La antelación legal de las ordinarias
+/// (15 días calendario, art. 39) no bloquea: queda en la auditoría cuántos días hubo.
 #[utoipa::path(
     post,
     path = "/asambleas/{reunion_id}/convocatoria",
@@ -521,7 +522,7 @@ impl From<ResultadoConvocatoria> for ConvocatoriaRespuesta {
     responses(
         (status = OK, description = "Convocada", body = ConvocatoriaRespuesta),
         (status = CONFLICT, description = "No está en borrador (`conflicto_estado`)", body = ErrorRespuesta),
-        (status = UNPROCESSABLE_ENTITY, description = "Antelación, orden del día o coeficientes (`validacion`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Fecha pasada, orden del día o coeficientes (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
@@ -537,6 +538,38 @@ pub async fn convocar(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
+        p.opciones(),
+    )
+    .await?;
+    Ok(Json(r.into()))
+}
+
+/// Vuelve a enviar la convocatoria a los representantes del padrón y deja nuevas constancias.
+#[utoipa::path(
+    post,
+    path = "/asambleas/{reunion_id}/convocatoria/reenvio",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
+    request_body = ConvocarPeticion,
+    responses(
+        (status = OK, description = "Reenviada", body = ConvocatoriaRespuesta),
+        (status = CONFLICT, description = "No está convocada o ya se instaló (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Sin canal elegido (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn reenviar_convocatoria(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<ConvocarPeticion>,
+) -> ApiResult<Json<ConvocatoriaRespuesta>> {
+    let r = uc::reenviar_convocatoria(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
         p.opciones(),
     )
     .await?;

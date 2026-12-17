@@ -52,7 +52,8 @@ asambleas a la vez con las mismas líneas de WhatsApp.
 - Quórum: más de la mitad en primera convocatoria; en segunda y por derecho propio, número
   plural (al menos dos bienes). Segunda convocatoria: tercer día hábil siguiente a las 8:00
   p. m. (art. 41); derecho propio: primer día hábil del cuarto mes tras el periodo (art. 39).
-  Antelación de 15 días calendario en ordinarias de primera convocatoria.
+  Antelación de 15 días calendario en ordinarias de primera convocatoria: **informativa** desde
+  el 2026-12-16 (ver «Cambios»).
 - Fotos del quórum en la instalación y al abrir y cerrar cada pregunta (acta e impugnación).
 
 **Canales**
@@ -109,3 +110,14 @@ asambleas a la vez con las mismas líneas de WhatsApp.
   `deny.toml` (aprobado el 2026-11-08) y se revisan al actualizar Typst.
 - Pendiente para una fase posterior: tarjetas de respuesta por imagen (tipo Plickers), prueba de
   carga con un simulador externo y la cola local de la consola de mesa (lado front).
+
+## Cambios
+
+**2026-12-16: la antelación legal deja de bloquear.** El servicio se contrata a veces horas antes
+de la asamblea, así que el sistema convoca con cualquier fecha que no haya pasado y deja en la
+auditoría `dias_antelacion` y `antelacion_legal`; la interfaz solo muestra una nota discreta de
+referencia (la convocatoria ya la hizo el cliente). Se agregan el reenvío de la
+convocatoria a los representantes del padrón y la planilla de firmas en PDF (con las casillas de
+autorización de envío de información, que se recogen en papel), y la plataforma puede listar las
+asambleas de todos los clientes (`asambleas_plataforma`, `SECURITY DEFINER`, solo lectura) para
+hacerles seguimiento; la gestión sigue ocurriendo dentro de cada copropiedad.

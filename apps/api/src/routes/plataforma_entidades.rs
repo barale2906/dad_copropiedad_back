@@ -15,15 +15,18 @@ use application::{
     },
     puertos::{
         RelojSistema,
-        identidad::{EntidadResumen, FiltroEntidades as FiltroEntidadesPlataforma},
+        identidad::{
+            AsambleaResumen, EntidadResumen, FiltroAsambleas,
+            FiltroEntidades as FiltroEntidadesPlataforma,
+        },
         usuarios::FiltroUsuarios,
     },
 };
 use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use domain::{
-    AsignacionRolId, CuentaId, DireccionCorreo, Documento, EstadoCopropiedad, NombreUsuario,
-    OrigenAsignacion, RolId, Telefono, TenantId, TipoEntidad,
+    AsignacionRolId, CuentaId, DireccionCorreo, Documento, EstadoCopropiedad, GrupoReunion,
+    NombreUsuario, OrigenAsignacion, RolId, Telefono, TenantId, TipoEntidad,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -51,6 +54,7 @@ use crate::{
 pub fn rutas() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(listar_entidades))
+        .routes(routes!(listar_asambleas))
         .routes(routes!(ver_entidad))
         .routes(routes!(cambiar_estado))
         .routes(routes!(abrir_soporte))
@@ -565,4 +569,83 @@ pub async fn editar_usuario(
     )
     .await?;
     Ok(Json(detalle.into()))
+}
+
+/// Filtro de las asambleas de todos los clientes.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FiltroAsambleasPlataforma {
+    /// Fragmento del nombre de la copropiedad.
+    pub q: Option<String>,
+    /// `en_curso`, `proximas` o `pasadas`; sin él, todas.
+    #[param(inline, value_type = Option<crate::esquemas::GrupoReunion>)]
+    pub grupo: Option<GrupoReunion>,
+}
+
+/// Asamblea de un cliente, para seguirla desde el centro de operación.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AsambleaPlataformaRespuesta {
+    pub id: Uuid,
+    /// Copropiedad: para gestionar la asamblea se entra a ella.
+    pub entidad_id: Uuid,
+    pub entidad: String,
+    /// Zona IANA en que se muestra la fecha.
+    pub zona_horaria: String,
+    pub titulo: String,
+    #[schema(value_type = crate::esquemas::TipoReunion)]
+    pub tipo: String,
+    #[schema(value_type = crate::esquemas::Modalidad)]
+    pub modalidad: String,
+    #[schema(value_type = crate::esquemas::Convocatoria)]
+    pub convocatoria: String,
+    #[schema(value_type = crate::esquemas::EstadoReunion)]
+    pub estado: String,
+    #[schema(value_type = crate::esquemas::EstadoActa)]
+    pub acta_estado: String,
+    pub fecha_programada: DateTime<Utc>,
+}
+
+impl From<AsambleaResumen> for AsambleaPlataformaRespuesta {
+    fn from(a: AsambleaResumen) -> Self {
+        Self {
+            id: a.id.as_uuid(),
+            entidad_id: a.entidad_id.as_uuid(),
+            entidad: a.entidad,
+            zona_horaria: a.zona_horaria,
+            titulo: a.titulo,
+            tipo: a.tipo.as_str().into(),
+            modalidad: a.modalidad.as_str().into(),
+            convocatoria: a.convocatoria.as_str().into(),
+            estado: a.estado.as_str().into(),
+            acta_estado: a.acta_estado.as_str().into(),
+            fecha_programada: a.fecha_programada,
+        }
+    }
+}
+
+/// Asambleas pasadas, en curso y próximas de todos los clientes. Solo lista: gestionarlas
+/// exige permisos en cada copropiedad.
+#[utoipa::path(
+    get,
+    path = "/asambleas",
+    tag = ETIQUETA_PLATAFORMA,
+    security(("bearer" = [])),
+    params(FiltroAsambleasPlataforma, ParametrosPagina),
+    responses(
+        (status = OK, description = "Asambleas", body = PaginaRespuesta<AsambleaPlataformaRespuesta>),
+        (status = FORBIDDEN, description = "Sin `plataforma.copropiedades.ver` (`sin_permiso`) o sin segundo factor (`segundo_factor_requerido`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn listar_asambleas(
+    State(state): State<AppState>,
+    OperadorPlataforma(op): OperadorPlataforma,
+    Query(f): Query<FiltroAsambleasPlataforma>,
+    Query(p): Query<ParametrosPagina>,
+) -> ApiResult<Json<PaginaRespuesta<AsambleaPlataformaRespuesta>>> {
+    let filtro = FiltroAsambleas {
+        texto: f.q.filter(|q| !q.trim().is_empty()),
+        grupo: f.grupo,
+    };
+    let pagina = uc::listar_asambleas(&state.plataforma, &op.ctx, &filtro, p.validar()?).await?;
+    Ok(Json(pagina.mapear(Into::into).into()))
 }

@@ -165,8 +165,8 @@ pub use reserva::{
 };
 pub use resultados::{Conteo, Decision, Escrutinio, ResultadoOpcion, VotosOpcion};
 pub use reunion::{
-    EfectoMora, EstadoActa, EstadoPunto, EstadoReunion, Modalidad, TipoDocumentoReunion,
-    TipoReunion,
+    EfectoMora, EstadoActa, EstadoPunto, EstadoReunion, GrupoReunion, Modalidad,
+    TipoDocumentoReunion, TipoReunion,
 };
 pub use ticket::{
     Calificacion, CanalTicket, EstadoTicket, JornadaHabil, NumeroTicket, Plazo, PlazosTicket,

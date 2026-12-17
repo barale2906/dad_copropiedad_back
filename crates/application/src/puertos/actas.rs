@@ -117,6 +117,30 @@ pub struct TablaPdf {
     pub pie: Option<String>,
 }
 
+/// Renglón de la planilla de firmas: un bien privado del padrón.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilaFirma {
+    pub bien: String,
+    /// Coeficiente como porcentaje (`2.5000`).
+    pub coeficiente: String,
+    /// Propietario o representante al convocar; vacío si el bien no tiene.
+    pub representante: String,
+}
+
+/// Planilla de asistencia que se firma en la sala (una línea por bien privado).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlanillaFirmas {
+    pub copropiedad: String,
+    /// Título de la reunión.
+    pub reunion: String,
+    /// Fecha y hora local de la reunión.
+    pub fecha: String,
+    pub lugar: String,
+    pub filas: Vec<FilaFirma>,
+    /// Cuándo se generó, en hora local.
+    pub generada: String,
+}
+
 /// Generación de documentos PDF (actas, rótulos, libros del censo).
 pub trait GeneradorActas: Send + Sync {
     /// PDF del acta.
@@ -124,6 +148,12 @@ pub trait GeneradorActas: Send + Sync {
 
     /// PDF con los rótulos en Code 128, listos para recortar.
     fn rotulos(&self, hoja: &HojaRotulos) -> impl Future<Output = AppResult<Vec<u8>>> + Send;
+
+    /// PDF de la planilla de firmas de asistencia, con espacio para firmar cada renglón.
+    fn planilla_firmas(
+        &self,
+        planilla: &PlanillaFirmas,
+    ) -> impl Future<Output = AppResult<Vec<u8>>> + Send;
 
     /// PDF horizontal con una tabla (libros del censo).
     fn tabla(&self, tabla: &TablaPdf) -> impl Future<Output = AppResult<Vec<u8>>> + Send;

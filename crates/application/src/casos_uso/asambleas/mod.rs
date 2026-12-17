@@ -56,6 +56,10 @@ pub(crate) const ACCION_CREAR: AccionAuditoria = AccionAuditoria::new("asambleas
 pub(crate) const ACCION_EDITAR: AccionAuditoria = AccionAuditoria::new("asambleas.reunion.editar");
 pub(crate) const ACCION_TRANSICIONAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.reunion.transicionar");
+pub(crate) const ACCION_REENVIAR: AccionAuditoria =
+    AccionAuditoria::new("asambleas.convocatoria.reenviar");
+pub(crate) const ACCION_PLANILLA: AccionAuditoria =
+    AccionAuditoria::new("asambleas.planilla_firmas.generar");
 pub(crate) const ACCION_CONVOCAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.reunion.convocar");
 pub(crate) const ACCION_MOROSOS: AccionAuditoria = AccionAuditoria::new("asambleas.morosos.fijar");

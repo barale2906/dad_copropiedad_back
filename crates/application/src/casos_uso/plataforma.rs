@@ -23,8 +23,8 @@ use crate::{
         Transaccion, UnidadDeTrabajo, UnidadDeTrabajoPlataforma,
         copropiedades::AltaCopropiedad,
         identidad::{
-            AccesoSoporte, AsignacionPlataforma, CopropiedadResumen, EntidadResumen,
-            FiltroEntidades, Rol,
+            AccesoSoporte, AsambleaResumen, AsignacionPlataforma, CopropiedadResumen,
+            EntidadResumen, FiltroAsambleas, FiltroEntidades, Rol,
         },
     },
 };
@@ -344,6 +344,31 @@ where
         .iniciar_plataforma(ctx)
         .await?
         .entidades(filtro, pagina, reloj.ahora())
+        .await
+}
+
+/// Asambleas pasadas, en curso y próximas de todos los clientes, para hacerles seguimiento
+/// desde el centro de operación. No da acceso a la asamblea: para gestionarla hay que tener
+/// permisos en su copropiedad.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `plataforma.copropiedades.ver`.
+pub async fn listar_asambleas<UP>(
+    unidad: &UP,
+    ctx: &ContextoPlataforma,
+    filtro: &FiltroAsambleas,
+    pagina: crate::SolicitudPagina,
+) -> AppResult<crate::Pagina<AsambleaResumen>>
+where
+    UP: UnidadDeTrabajoPlataforma,
+    UP::Transaccion: RepositorioPlataforma,
+{
+    ctx.exigir(Permiso::PlataformaCopropiedadesVer)?;
+    unidad
+        .iniciar_plataforma(ctx)
+        .await?
+        .asambleas(filtro, pagina)
         .await
 }
 

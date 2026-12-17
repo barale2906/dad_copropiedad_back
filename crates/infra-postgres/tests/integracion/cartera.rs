@@ -1193,6 +1193,13 @@ async fn la_ejecucion_presupuestal_compara_contra_el_mayor(pool: PgPool) {
 struct PdfFalso;
 
 impl application::puertos::GeneradorActas for PdfFalso {
+    async fn planilla_firmas(
+        &self,
+        _planilla: &application::puertos::actas::PlanillaFirmas,
+    ) -> application::AppResult<Vec<u8>> {
+        Ok(b"%PDF-firmas".to_vec())
+    }
+
     async fn generar(
         &self,
         _: &application::puertos::actas::DatosActa,

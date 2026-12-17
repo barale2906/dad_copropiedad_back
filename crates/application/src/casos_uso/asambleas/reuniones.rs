@@ -6,12 +6,13 @@ use chrono::{DateTime, Months, TimeZone, Utc};
 use domain::{
     ArchivoId, CalidadRepresentacion, Convocatoria, DominioError, EstadoPregunta, EstadoPunto,
     EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum, Permiso, PresenciaId, PuntoOrdenId,
-    ReunionId, TipoDocumentoReunion, TipoReunion, asistente::CARGOS_PROHIBIBLES, reunion,
+    ReunionId, TipoDocumentoReunion, TipoReunion, asistente::CARGOS_PROHIBIBLES, reserva::Tz,
+    reunion,
 };
 
 use super::{
-    ACCION_CONVOCAR, ACCION_CREAR, ACCION_EDITAR, ACCION_PUNTO, ACCION_TRANSICIONAR, TxAsambleas,
-    abrir,
+    ACCION_CONVOCAR, ACCION_CREAR, ACCION_EDITAR, ACCION_PUNTO, ACCION_REENVIAR,
+    ACCION_TRANSICIONAR, TxAsambleas, abrir,
     quorum::{calcular_quorum, tomar_foto},
     reunion_bloqueada, reunion_de, texto, texto_opcional,
     votaciones::{cerrar_en, resumen_final},
@@ -23,11 +24,13 @@ use crate::{
     casos_uso::avisos::IDIOMA_PLANTILLAS,
     outbox::{EventoSaliente, MensajeOutbox, PrioridadSalida},
     puertos::{
-        RegistroAuditoria, Reloj, RepositorioAsambleas, Transaccion, UnidadDeTrabajo,
+        RegistroAuditoria, Reloj, RepositorioAsambleas, RepositorioCopropiedad,
+        RepositorioPersonas, Transaccion, UnidadDeTrabajo,
         asambleas::{
             AsistenteNuevo, CanalConvocatoria, ConfiguracionReunion, DocumentoReunion,
             EnvioConvocatoria, Presencia, PuntoOrden, Reunion,
         },
+        copropiedades::Persona,
         correo::CorreoSaliente,
         mensajeria::{ContenidoSaliente, MensajeSaliente},
     },
@@ -587,8 +590,8 @@ pub struct ResultadoConvocatoria {
 /// # Errors
 ///
 /// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Dominio`] si no está en
-/// borrador; [`AppError::Validacion`] si no respeta la antelación de 15 días (ordinaria de
-/// primera convocatoria, art. 39), no tiene orden del día o no hay coeficientes vigentes.
+/// borrador; [`AppError::Validacion`] si la fecha de la reunión ya pasó, no tiene orden del
+/// día o no hay coeficientes vigentes. La antelación legal (art. 39) no bloquea: se audita.
 pub async fn convocar<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -618,19 +621,14 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
     let tz = zona_de(tx).await?;
     let mut r = reunion_bloqueada(tx, id).await?;
     let escrita = r.modalidad == Modalidad::Escrita;
-    if r.convocatoria == Convocatoria::Primera
-        && !escrita
-        && !reunion::antelacion_suficiente(
-            r.tipo,
-            ahora.with_timezone(&tz).date_naive(),
-            r.fecha_programada.with_timezone(&tz).date_naive(),
-        )
-    {
-        return Err(AppError::Validacion(format!(
-            "la reunión {} se convoca con al menos {} días calendario de antelación (art. 39)",
-            r.tipo,
-            reunion::ANTELACION_ORDINARIA_DIAS
-        )));
+    let dias = reunion::dias_de_antelacion(
+        ahora.with_timezone(&tz).date_naive(),
+        r.fecha_programada.with_timezone(&tz).date_naive(),
+    );
+    if r.convocatoria == Convocatoria::Primera && !escrita && dias < 0 {
+        return Err(AppError::Validacion(
+            "la fecha de la reunión ya pasó".into(),
+        ));
     }
     if escrita {
         if tx.preguntas(id).await?.is_empty() {
@@ -670,16 +668,7 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
         envios_correo: 0,
         sin_contacto: u32::try_from(sin_representante).unwrap_or(u32::MAX),
     };
-    let fecha = r
-        .fecha_programada
-        .with_timezone(&tz)
-        .format("%Y-%m-%d %H:%M")
-        .to_string();
-    let donde = r
-        .enlace_video
-        .clone()
-        .or_else(|| r.lugar.clone())
-        .unwrap_or_else(|| "por definir".into());
+    let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
     for persona_id in representantes {
         let Some(persona) = tx.persona(persona_id).await? else {
             continue;
@@ -725,64 +714,8 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
             .await?;
             asistente = Some(a.id);
         }
-        let mut contactado = false;
-        if envio.whatsapp
-            && let Some(tel) = &persona.telefono
-            && let Some(linea) = tx.elegir_linea().await?
-        {
-            let botones = asistente
-                .map(|a| vec![super::whatsapp::payload_confirmar(ctx.tenant_id, a)])
-                .unwrap_or_default();
-            let evento = EventoSaliente {
-                prioridad: PrioridadSalida::Recordatorio,
-                mensaje: MensajeOutbox::WhatsApp(MensajeSaliente {
-                    linea: linea.clone(),
-                    telefono: tel.as_str().to_owned(),
-                    contenido: ContenidoSaliente::Plantilla {
-                        nombre: PLANTILLA_CONVOCATORIA.into(),
-                        idioma: IDIOMA_PLANTILLAS.into(),
-                        parametros: vec![
-                            super::corto(&ficha.nombre, 60),
-                            super::corto(&r.titulo, 100),
-                            fecha.clone(),
-                            super::corto(&donde, 120),
-                        ],
-                        botones,
-                    },
-                }),
-            };
-            let outbox = tx.encolar_de_reunion(id, &evento).await?;
-            tx.registrar_envio_convocatoria(id, persona_id, CanalConvocatoria::Whatsapp, outbox)
-                .await?;
-            if let Some(a) = asistente {
-                tx.actualizar_medios(a, Some(tel.as_str()), Some(&linea), None, Some(outbox))
-                    .await?;
-            }
-            resultado.envios_whatsapp += 1;
-            contactado = true;
-        }
-        if envio.correo
-            && let Some(correo) = &persona.correo
-        {
-            let evento = EventoSaliente {
-                prioridad: PrioridadSalida::Recordatorio,
-                mensaje: MensajeOutbox::Correo(CorreoSaliente {
-                    para: correo.clone(),
-                    asunto: format!("Convocatoria: {} — {}", r.titulo, ficha.nombre),
-                    texto: texto_convocatoria(&ficha.nombre, &r, &fecha, &donde),
-                    html: None,
-                    adjuntos: Vec::new(),
-                }),
-            };
-            let outbox = tx.encolar_de_reunion(id, &evento).await?;
-            tx.registrar_envio_convocatoria(id, persona_id, CanalConvocatoria::Correo, outbox)
-                .await?;
-            resultado.envios_correo += 1;
-            contactado = true;
-        }
-        if !contactado {
-            resultado.sin_contacto += 1;
-        }
+        let enviados = enviar_convocatoria(tx, ctx, &r, &aviso, &persona, asistente, envio).await?;
+        resultado.sumar(enviados);
     }
 
     if escrita {
@@ -800,6 +733,11 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
         }
     }
     let detalle = DetalleAuditoria::vacio()
+        .con("dias_antelacion", dias)?
+        .con(
+            "antelacion_legal",
+            reunion::cumple_antelacion_legal(r.tipo, dias),
+        )?
         .con("bienes_padron", resultado.bienes_padron)?
         .con("envios_whatsapp", resultado.envios_whatsapp)?
         .con("envios_buzon", resultado.envios_correo)?
@@ -809,6 +747,189 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
     )
     .await?;
     resultado.reunion = r;
+    Ok(resultado)
+}
+
+impl ResultadoConvocatoria {
+    fn sumar(&mut self, e: Enviados) {
+        self.envios_whatsapp += u32::from(e.whatsapp);
+        self.envios_correo += u32::from(e.correo);
+        self.sin_contacto += u32::from(!e.whatsapp && !e.correo);
+    }
+}
+
+/// Lo que es igual para todos los destinatarios de una convocatoria.
+struct Aviso {
+    copropiedad: String,
+    fecha: String,
+    donde: String,
+}
+
+impl Aviso {
+    fn nuevo(r: &Reunion, copropiedad: &str, tz: Tz) -> Self {
+        Self {
+            copropiedad: copropiedad.to_owned(),
+            fecha: r
+                .fecha_programada
+                .with_timezone(&tz)
+                .format("%Y-%m-%d %H:%M")
+                .to_string(),
+            donde: r
+                .enlace_video
+                .clone()
+                .or_else(|| r.lugar.clone())
+                .unwrap_or_else(|| "por definir".into()),
+        }
+    }
+}
+
+/// Canales por los que salió la convocatoria a una persona.
+#[derive(Clone, Copy)]
+struct Enviados {
+    whatsapp: bool,
+    correo: bool,
+}
+
+/// Envía la convocatoria a un representante y deja la constancia de cada canal.
+async fn enviar_convocatoria<T: TxAsambleas>(
+    tx: &mut T,
+    ctx: &Contexto,
+    r: &Reunion,
+    aviso: &Aviso,
+    persona: &Persona,
+    asistente: Option<domain::AsistenteId>,
+    envio: EnvioConvocatoriaOpciones,
+) -> AppResult<Enviados> {
+    let mut enviados = Enviados {
+        whatsapp: false,
+        correo: false,
+    };
+    if envio.whatsapp
+        && let Some(tel) = &persona.telefono
+        && let Some(linea) = tx.elegir_linea().await?
+    {
+        let botones = asistente
+            .map(|a| vec![super::whatsapp::payload_confirmar(ctx.tenant_id, a)])
+            .unwrap_or_default();
+        let evento = EventoSaliente {
+            prioridad: PrioridadSalida::Recordatorio,
+            mensaje: MensajeOutbox::WhatsApp(MensajeSaliente {
+                linea: linea.clone(),
+                telefono: tel.as_str().to_owned(),
+                contenido: ContenidoSaliente::Plantilla {
+                    nombre: PLANTILLA_CONVOCATORIA.into(),
+                    idioma: IDIOMA_PLANTILLAS.into(),
+                    parametros: vec![
+                        super::corto(&aviso.copropiedad, 60),
+                        super::corto(&r.titulo, 100),
+                        aviso.fecha.clone(),
+                        super::corto(&aviso.donde, 120),
+                    ],
+                    botones,
+                },
+            }),
+        };
+        let outbox = tx.encolar_de_reunion(r.id, &evento).await?;
+        tx.registrar_envio_convocatoria(r.id, persona.id, CanalConvocatoria::Whatsapp, outbox)
+            .await?;
+        if let Some(a) = asistente {
+            tx.actualizar_medios(a, Some(tel.as_str()), Some(&linea), None, Some(outbox))
+                .await?;
+        }
+        enviados.whatsapp = true;
+    }
+    if envio.correo
+        && let Some(correo) = &persona.correo
+    {
+        let evento = EventoSaliente {
+            prioridad: PrioridadSalida::Recordatorio,
+            mensaje: MensajeOutbox::Correo(CorreoSaliente {
+                para: correo.clone(),
+                asunto: format!("Convocatoria: {} — {}", r.titulo, aviso.copropiedad),
+                texto: texto_convocatoria(&aviso.copropiedad, r, &aviso.fecha, &aviso.donde),
+                html: None,
+                adjuntos: Vec::new(),
+            }),
+        };
+        let outbox = tx.encolar_de_reunion(r.id, &evento).await?;
+        tx.registrar_envio_convocatoria(r.id, persona.id, CanalConvocatoria::Correo, outbox)
+            .await?;
+        enviados.correo = true;
+    }
+    Ok(enviados)
+}
+
+/// Vuelve a enviar la convocatoria a los representantes del padrón (el mismo que se fijó al
+/// convocar) y deja nuevas constancias. Sirve cuando un envío no llegó o se corrigió un
+/// teléfono o un correo.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.convocar`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si la reunión no está convocada ni en registro, o es una consulta
+/// por escrito; [`AppError::Validacion`] si no se elige ningún canal.
+pub async fn reenviar_convocatoria<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    id: ReunionId,
+    envio: EnvioConvocatoriaOpciones,
+) -> AppResult<ResultadoConvocatoria>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasConvocar)?;
+    if !envio.whatsapp && !envio.correo {
+        return Err(AppError::Validacion("elija al menos un canal".into()));
+    }
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let tz = zona_de(&mut tx).await?;
+    let r = reunion_bloqueada(&mut tx, id).await?;
+    if r.modalidad == Modalidad::Escrita
+        || !matches!(
+            r.estado,
+            EstadoReunion::Convocada | EstadoReunion::EnRegistro
+        )
+    {
+        return Err(AppError::Conflicto(
+            "solo se reenvía la convocatoria de una reunión convocada que no se ha instalado"
+                .into(),
+        ));
+    }
+    let ficha = tx
+        .ficha()
+        .await?
+        .ok_or(AppError::NoEncontrado("copropiedad"))?;
+    let padron = tx.padron(id).await?;
+    let mut representantes: Vec<_> = padron.iter().filter_map(|b| b.representante).collect();
+    representantes.sort();
+    representantes.dedup();
+    let mut resultado = ResultadoConvocatoria {
+        bienes_padron: u32::try_from(padron.len()).unwrap_or(u32::MAX),
+        envios_whatsapp: 0,
+        envios_correo: 0,
+        sin_contacto: u32::try_from(padron.iter().filter(|b| b.representante.is_none()).count())
+            .unwrap_or(u32::MAX),
+        reunion: r.clone(),
+    };
+    let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
+    for persona_id in representantes {
+        let Some(persona) = tx.persona(persona_id).await? else {
+            continue;
+        };
+        let enviados = enviar_convocatoria(&mut tx, ctx, &r, &aviso, &persona, None, envio).await?;
+        resultado.sumar(enviados);
+    }
+    let detalle = DetalleAuditoria::vacio()
+        .con("envios_whatsapp", resultado.envios_whatsapp)?
+        .con("envios_buzon", resultado.envios_correo)?
+        .con("sin_contacto", resultado.sin_contacto)?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_REENVIAR, "reunion", id.as_uuid()).con_detalle(detalle),
+    )
+    .await?;
+    tx.confirmar().await?;
     Ok(resultado)
 }
 
