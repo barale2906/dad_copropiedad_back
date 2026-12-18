@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE asistentes SET tardio_en = $2, tardio_aprobado_por = $3\n             WHERE id = $1 AND tardio_en IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c98b28ee57e9f65ef38fe46f0d927ad3951481d68362068e74fce4990e180136"
+}

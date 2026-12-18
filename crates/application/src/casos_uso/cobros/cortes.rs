@@ -583,6 +583,7 @@ pub(crate) fn aviso(para: &domain::DireccionCorreo, asunto: &str, texto: String)
     EventoSaliente {
         prioridad: PrioridadSalida::Recordatorio,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: para.clone(),
             asunto: asunto.into(),
             texto,

@@ -667,6 +667,7 @@ fn mensaje(
                  Puede retirar la autorización en la app, en «Mis datos».",
             );
             Some(MensajeOutbox::Correo(CorreoSaliente {
+                remitente: None,
                 para,
                 asunto: c.titulo.clone(),
                 texto,

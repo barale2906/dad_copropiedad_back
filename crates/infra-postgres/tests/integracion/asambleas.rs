@@ -10,13 +10,16 @@ use std::sync::Arc;
 use application::{
     AppError, Contexto, ContextoPlataforma,
     casos_uso::asambleas::{
+        autorregistro::{
+            SolicitudAutorregistro, autorregistrar, listar_autorregistros, rechazar_autorregistro,
+        },
         lineas::{crear_linea, guardar_tarifa, listar_lineas},
         quorum::tablero_en_vivo,
         registro::{PersonaAsistente, PoderRecibido, RegistroAsistente, registrar_asistente},
         reportes::{costo_whatsapp, reporte_asistencia},
         reuniones::{
-            DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, convocar,
-            crear_reunion, guardar_punto, instalar,
+            EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, constancias_convocatoria,
+            convocar, crear_reunion, instalar,
         },
         votaciones::{
             DefinicionPregunta, SolicitudVoto, Votante, abrir_pregunta, cerrar_pregunta,
@@ -150,21 +153,7 @@ async fn en_registro(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
     let r = crear_reunion(u, &RelojSistema, &p.ctx, nueva())
         .await
         .expect("crea");
-    guardar_punto(
-        u,
-        &RelojSistema,
-        &p.ctx,
-        r.id,
-        None,
-        DatosPunto {
-            orden: 1,
-            titulo: "Quórum".into(),
-            descripcion: None,
-        },
-    )
-    .await
-    .expect("punto");
-    convocar(
+    let enviada = convocar(
         u,
         &RelojSistema,
         &p.ctx,
@@ -173,7 +162,15 @@ async fn en_registro(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
     )
     .await
     .expect("convoca");
-    abrir_registro(u, &RelojSistema, &p.ctx, r.id)
+    let constancias = constancias_convocatoria(u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("constancias");
+    assert_eq!(
+        constancias.len() as u32,
+        enviada.envios_whatsapp + enviada.envios_correo
+    );
+    assert!(constancias.iter().all(|c| !c.codigos_bienes.is_empty()));
+    abrir_registro(u, &RelojSistema, &p.ctx, r.id, None)
         .await
         .expect("registro")
 }
@@ -204,6 +201,7 @@ async fn registrar(
             rotulo: None,
             enviar_confirmacion: true,
             metodo: MetodoRegistro::Mesa,
+            autorizar_tardio: false,
         },
     )
     .await
@@ -882,5 +880,115 @@ async fn la_rotacion_cuenta_solo_mensajes_de_servicio_y_los_avisos_rotan_igual(d
     assert_eq!(
         (b.servicio_mes, b.plantillas_mes, b.franquicia_disponible()),
         (10, 0, 990)
+    );
+}
+
+/// Reunión mixta convocada (con códigos de registro) para el autorregistro de remotos.
+async fn mixta_convocada(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
+    let mut n = nueva();
+    n.modalidad = Modalidad::Mixta;
+    let r = crear_reunion(u, &RelojSistema, &p.ctx, n)
+        .await
+        .expect("crea");
+    convocar(
+        u,
+        &RelojSistema,
+        &p.ctx,
+        r.id,
+        EnvioConvocatoriaOpciones::default(),
+    )
+    .await
+    .expect("convoca");
+    r
+}
+
+fn solicitud(r: &Reunion, codigo_bien: &str, codigo: &str) -> SolicitudAutorregistro {
+    SolicitudAutorregistro {
+        reunion_id: r.id,
+        codigo_bien: codigo_bien.into(),
+        codigo: codigo.into(),
+        nombre: "Ana Pérez".into(),
+        documento: "123456".into(),
+        telefono: Some("3001234567".into()),
+        correo: None,
+    }
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_autorregistro_guarda_los_fallos_aunque_falle_y_solo_admite_un_registro_vivo(
+    duenio: PgPool,
+) {
+    linea(&duenio, "PNID-AR").await;
+    let p = ph(&duenio, 3, Decimal::new(3333, 4), 310).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = mixta_convocada(&u, &p).await;
+    let bueno: String = sqlx::query_scalar(
+        "SELECT codigo FROM codigos_registro WHERE reunion_id = $1 AND bien_privado_id = $2",
+    )
+    .bind(r.id.as_uuid())
+    .bind(p.bienes[0].as_uuid())
+    .fetch_one(&duenio)
+    .await
+    .expect("código");
+    let malo = if bueno == "0000" { "1111" } else { "0000" };
+
+    // Tres fallos: el último bloquea y los intentos quedan en la BD aunque la llamada falla.
+    for _ in 0..2 {
+        let e = autorregistrar(&u, &RelojSistema, &p.ctx, solicitud(&r, "B-0000", malo))
+            .await
+            .expect_err("falla");
+        assert!(matches!(e, AppError::Validacion(_)));
+    }
+    let e = autorregistrar(&u, &RelojSistema, &p.ctx, solicitud(&r, "B-0000", malo))
+        .await
+        .expect_err("bloquea");
+    assert!(matches!(e, AppError::DemasiadosIntentos));
+    let (intentos, bloqueado): (i32, bool) = sqlx::query_as(
+        "SELECT intentos_fallidos, bloqueado_hasta > now() FROM codigos_registro
+         WHERE reunion_id = $1 AND bien_privado_id = $2",
+    )
+    .bind(r.id.as_uuid())
+    .bind(p.bienes[0].as_uuid())
+    .fetch_one(&duenio)
+    .await
+    .expect("fila");
+    assert!(bloqueado, "el bloqueo se guardó");
+    assert_eq!(intentos, 0, "el contador se reinicia al bloquear");
+
+    // Pasado el bloqueo (se adelanta en la BD) el código correcto sirve y deja un registro vivo.
+    sqlx::query("UPDATE codigos_registro SET bloqueado_hasta = now() - interval '1 minute'")
+        .execute(&duenio)
+        .await
+        .expect("vence el bloqueo");
+    let a = autorregistrar(&u, &RelojSistema, &p.ctx, solicitud(&r, "B-0000", &bueno))
+        .await
+        .expect("se registra");
+    assert_eq!(a.estado, domain::EstadoAutorregistro::Pendiente);
+
+    // La BD también impide dos registros vivos del mismo inmueble.
+    let doble = sqlx::query(
+        "INSERT INTO autorregistros_asamblea (id, tenant_id, reunion_id, bien_privado_id, nombre,
+                                              documento, telefono)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'Otro', '999999', '573001234567')",
+    )
+    .bind(p.tenant.as_uuid())
+    .bind(r.id.as_uuid())
+    .bind(p.bienes[0].as_uuid())
+    .execute(&duenio)
+    .await;
+    assert!(doble.is_err(), "índice único del registro vivo");
+
+    // Rechazado deja el inmueble libre; las filas de otro tenant no se ven (RLS).
+    rechazar_autorregistro(&u, &RelojSistema, &p.ctx, r.id, a.id, Some("No coincide"))
+        .await
+        .expect("rechaza");
+    autorregistrar(&u, &RelojSistema, &p.ctx, solicitud(&r, "B-0000", &bueno))
+        .await
+        .expect("el inmueble quedó libre");
+    let otro = ph(&duenio, 1, Decimal::ONE, 320).await;
+    let ajeno = listar_autorregistros(&u, &RelojSistema, &otro.ctx, r.id).await;
+    assert!(
+        ajeno.map(|f| f.is_empty()).unwrap_or(true),
+        "otra copropiedad no ve los registros"
     );
 }

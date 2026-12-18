@@ -73,7 +73,7 @@ where
             });
         }
     }
-    filas.sort_by(|x, y| x.bien.cmp(&y.bien));
+    filas.sort_by(|x, y| domain::orden_natural::comparar_codigos(&x.bien, &y.bien));
     Ok(filas)
 }
 

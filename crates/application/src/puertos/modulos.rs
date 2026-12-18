@@ -44,6 +44,10 @@ pub trait RepositorioModulos: Send {
         ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<Vec<Modulo>>> + Send;
 
+    /// Reuniones programadas o en curso: `convocada`, `en_registro`, `instalada` o `suspendida`.
+    /// Los borradores no cuentan (no han convocado a nadie) ni las cerradas o canceladas.
+    fn reuniones_sin_cerrar(&mut self) -> impl Future<Output = AppResult<u64>> + Send;
+
     /// Registra un periodo nuevo.
     fn insertar_periodo(
         &mut self,

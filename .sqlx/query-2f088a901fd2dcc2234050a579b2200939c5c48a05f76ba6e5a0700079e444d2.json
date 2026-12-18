@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO autorregistros_asamblea (id, tenant_id, reunion_id, bien_privado_id,\n                 nombre, documento, telefono, correo, creado_en)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f088a901fd2dcc2234050a579b2200939c5c48a05f76ba6e5a0700079e444d2"
+}

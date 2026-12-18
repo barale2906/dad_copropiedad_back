@@ -280,6 +280,43 @@ enum_texto!(TipoDocumentoReunion {
     Otro => "otro",
 });
 
+/// Cantidad máxima de videos en la lista de reproducción de la proyección de una asamblea: son
+/// cortos y se repiten en bucle, más no aportan.
+pub const MAX_VIDEOS_PROYECCION: usize = 5;
+
+/// Valida la URL de un video de la proyección: `http` o `https`, con servidor, sin espacios, sin
+/// usuario ni contraseña y de hasta 500 caracteres. Devuelve la URL tal cual (sin espacios en los
+/// bordes).
+///
+/// # Errors
+///
+/// [`DominioError::DatoInvalido`] si no cumple.
+pub fn validar_url_video(url: &str) -> Result<String, DominioError> {
+    const CAMPO: &str = "url";
+    let url = url.trim();
+    let invalido = |regla| DominioError::DatoInvalido {
+        campo: CAMPO,
+        regla,
+    };
+    if url.chars().count() > 500 {
+        return Err(invalido("admite hasta 500 caracteres"));
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalido("no puede llevar espacios"));
+    }
+    let resto = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| invalido("debe empezar por http:// o https://"))?;
+    let servidor = resto.split(['/', '?', '#']).next().unwrap_or_default();
+    if servidor.is_empty() || servidor.contains('@') {
+        return Err(invalido(
+            "debe indicar el servidor, sin usuario ni contraseña",
+        ));
+    }
+    Ok(url.to_owned())
+}
+
 /// Días calendario que la ley pide entre la convocatoria y una reunión ordinaria (art. 39).
 /// Es **informativo**: el sistema no impide convocar con menos (la administración responde por
 /// la convocatoria); queda en la auditoría cuántos días hubo.
@@ -328,6 +365,83 @@ pub fn fecha_derecho_propio(fin_periodo: NaiveDate) -> Option<NaiveDateTime> {
         dia = dia.succ_opt()?;
     }
     Some(dia.and_time(HORA_LEGAL))
+}
+
+/// Punto del orden del día que se carga solo al crear una asamblea ordinaria.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PuntoEstandar {
+    /// Título del punto.
+    pub titulo: String,
+    /// Aclaración que acompaña al punto, si la tiene.
+    pub descripcion: Option<String>,
+}
+
+/// Orden del día habitual de una asamblea ordinaria (art. 39 de la Ley 675).
+///
+/// Los puntos que nombran un año lo toman de `anio_asamblea` (el de la fecha de la reunión):
+/// los estados financieros son los del cierre del año anterior y el presupuesto, el del año de
+/// la asamblea. Es solo el punto de partida: la administración puede editarlo mientras la
+/// reunión esté en borrador.
+pub fn orden_del_dia_ordinaria(anio_asamblea: i32) -> Vec<PuntoEstandar> {
+    let punto = |titulo: String, descripcion: Option<&str>| PuntoEstandar {
+        titulo,
+        descripcion: descripcion.map(str::to_owned),
+    };
+    vec![
+        punto(
+            "Instalación de Asamblea y Registro de Propietarios".into(),
+            None,
+        ),
+        punto("Verificación del quórum".into(), None),
+        punto(
+            "Postulación y designación del presidente y secretario de la Asamblea".into(),
+            None,
+        ),
+        punto("Lectura y aprobación del orden del día".into(), None),
+        punto(
+            "Lectura y aprobación del reglamento de la asamblea".into(),
+            None,
+        ),
+        punto("Dictamen del Revisor Fiscal".into(), None),
+        punto(
+            "Nombramiento de la comisión verificadora del acta de la presente Asamblea".into(),
+            None,
+        ),
+        punto(
+            "Informe de la Administración y del Consejo de Administración".into(),
+            None,
+        ),
+        punto(
+            format!(
+                "Presentación, análisis y aprobación de los estados financieros al 31 de diciembre de {}",
+                anio_asamblea - 1
+            ),
+            None,
+        ),
+        punto(
+            format!("Presentación y aprobación del presupuesto del año {anio_asamblea}"),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Consejo de Administración".into(),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Comité de Convivencia".into(),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Revisor Fiscal".into(),
+            None,
+        ),
+        punto(
+            "Proposiciones y varios".into(),
+            Some(
+                "Los copropietarios que tengan propuestas para incluir deben pasarlas por escrito a la Administración dentro del plazo que fije la convocatoria.",
+            ),
+        ),
+        punto("Verificación del quórum".into(), None),
+    ]
 }
 
 #[cfg(test)]
@@ -464,6 +578,49 @@ mod tests {
             EstadoPunto::Terminado
                 .transicionar(EstadoPunto::EnCurso)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn la_url_de_un_video_exige_http_servidor_y_nada_de_credenciales() {
+        assert_eq!(
+            validar_url_video("  https://medios.ph.co/bienvenida.mp4 "),
+            Ok("https://medios.ph.co/bienvenida.mp4".to_owned())
+        );
+        assert!(validar_url_video("http://192.168.1.10:8080/v.webm?x=1").is_ok());
+        for mala in [
+            "ftp://x.co/v.mp4",
+            "javascript:alert(1)",
+            "https://",
+            "https:///v.mp4",
+            "https://usuario:clave@x.co/v.mp4",
+            "https://x.co/un video.mp4",
+            "//x.co/v.mp4",
+            "",
+        ] {
+            assert!(validar_url_video(mala).is_err(), "{mala}");
+        }
+        let larga = format!("https://x.co/{}", "a".repeat(500));
+        assert!(validar_url_video(&larga).is_err());
+    }
+
+    #[test]
+    fn orden_del_dia_ordinaria_toma_los_anios_de_la_fecha_de_la_asamblea() {
+        let puntos = orden_del_dia_ordinaria(2026);
+        assert_eq!(puntos.len(), 15);
+        assert_eq!(
+            puntos[0].titulo,
+            "Instalación de Asamblea y Registro de Propietarios"
+        );
+        assert!(puntos[8].titulo.ends_with("al 31 de diciembre de 2025"));
+        assert!(puntos[9].titulo.ends_with("presupuesto del año 2026"));
+        assert!(puntos[13].descripcion.is_some());
+        assert!(puntos.iter().all(|p| p.titulo.chars().count() <= 300));
+        assert!(
+            puntos
+                .iter()
+                .filter_map(|p| p.descripcion.as_ref())
+                .all(|d| d.chars().count() <= 4000)
         );
     }
 }

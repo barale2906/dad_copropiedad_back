@@ -16,12 +16,13 @@ use infra_postgres::{ColaSalidaPg, UnidadDeTrabajoPg};
 use sqlx::PgPool;
 
 use crate::comun;
-use comun::{MIGRACIONES, crear_copropiedad, pool_como_app};
+use comun::{MIGRACIONES, crear_copropiedad, insertar_entidad, pool_como_app};
 
 fn correo(para: &str) -> EventoSaliente {
     EventoSaliente {
         prioridad: PrioridadSalida::Evento,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: DireccionCorreo::new(para).expect("válida"),
             asunto: "Reserva aprobada".into(),
             texto: "Su reserva del salón social fue aprobada.".into(),
@@ -206,4 +207,63 @@ async fn lote_sin_confirmar_deja_los_mensajes_pendientes(pool: PgPool) {
 
     let mut lote = cola.reclamar(&[Canal::Correo], 10).await.expect("reclama");
     assert_eq!(lote.tomar_mensajes().len(), 1);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_correo_reclamado_trae_el_nombre_y_el_contacto_de_su_entidad(pool: PgPool) {
+    let tenant = crear_copropiedad(&pool).await;
+    sqlx::query("UPDATE entidades SET nombre = 'Conjunto Los Robles', correo = 'admin@losrobles.co' WHERE id = $1")
+        .bind(tenant.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("datos de la entidad");
+    let app = pool_como_app(&pool).await;
+    encolar(&app, tenant, correo("residente@correo.co"), true).await;
+
+    let cola = ColaSalidaPg::new(app.clone());
+    let mut lote = cola.reclamar(&[Canal::Correo], 10).await.expect("reclama");
+    let mensajes = lote.tomar_mensajes();
+
+    let Ok(MensajeOutbox::Correo(c)) = &mensajes[0].mensaje else {
+        panic!("se esperaba un correo");
+    };
+    let remitente = c.remitente.as_ref().expect("con remitente visible");
+    assert_eq!(remitente.nombre, "Conjunto Los Robles");
+    assert_eq!(
+        remitente.responder_a.as_ref().map(DireccionCorreo::as_str),
+        Some("admin@losrobles.co")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_correo_de_la_plataforma_o_sin_entidad_sale_sin_remitente_visible(pool: PgPool) {
+    let plataforma = insertar_entidad(&pool, "Plataforma").await;
+    sqlx::query("UPDATE entidades SET es_plataforma = true WHERE id = $1")
+        .bind(plataforma.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("entidad de la plataforma");
+    let app = pool_como_app(&pool).await;
+    encolar(&app, plataforma, correo("a@b.co"), true).await;
+    // Sin entidad (códigos de verificación, avisos de la plataforma).
+    sqlx::query(
+        "INSERT INTO outbox (tenant_id, canal, prioridad, destino, payload)
+         VALUES (NULL, 'correo', 2, 'c@d.co', $1)",
+    )
+    .bind(serde_json::to_value(correo("c@d.co").mensaje).expect("json"))
+    .execute(&pool)
+    .await
+    .expect("sin entidad");
+
+    let cola = ColaSalidaPg::new(app.clone());
+    let mut lote = cola.reclamar(&[Canal::Correo], 10).await.expect("reclama");
+    let mensajes = lote.tomar_mensajes();
+
+    assert_eq!(mensajes.len(), 2);
+    for m in mensajes {
+        let Ok(MensajeOutbox::Correo(c)) = m.mensaje else {
+            panic!("se esperaba un correo");
+        };
+        assert!(c.remitente.is_none());
+    }
 }

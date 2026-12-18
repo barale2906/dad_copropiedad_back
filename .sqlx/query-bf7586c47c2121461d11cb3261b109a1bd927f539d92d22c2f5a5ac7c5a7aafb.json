@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO recibos_convocatoria (outbox_id, tenant_id, reunion_id, persona_id, token_hash)\n             VALUES ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bf7586c47c2121461d11cb3261b109a1bd927f539d92d22c2f5a5ac7c5a7aafb"
+}

@@ -4,6 +4,7 @@
 use application::{
     casos_uso::asambleas::{
         quorum::{foto_manual, quorum_actual, tablero_en_vivo},
+        registro::{cerrar_registro, reabrir_registro},
         reuniones::{
             self as uc, CambiosReunion, DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion,
             ResultadoConvocatoria,
@@ -139,6 +140,10 @@ pub async fn listar(
 }
 
 /// Crea una reunión en borrador con su configuración (poderes, mora, base de cómputo).
+///
+/// Una asamblea **ordinaria** que se reúne (no la consulta por escrito) nace con el orden del día
+/// habitual de 15 puntos, con los años según su fecha; se edita mientras esté en borrador.
+/// La extraordinaria nace sin puntos.
 #[utoipa::path(
     post,
     path = "/asambleas",
@@ -478,10 +483,11 @@ pub struct ConvocarPeticion {
 }
 
 impl ConvocarPeticion {
-    fn opciones(&self) -> EnvioConvocatoriaOpciones {
+    fn opciones<'a>(&self, url_web: Option<&'a str>) -> EnvioConvocatoriaOpciones<'a> {
         EnvioConvocatoriaOpciones {
             whatsapp: self.whatsapp.unwrap_or(true),
             correo: self.correo.unwrap_or(true),
+            url_web,
         }
     }
 }
@@ -538,7 +544,7 @@ pub async fn convocar(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok(Json(r.into()))
@@ -570,7 +576,7 @@ pub async fn reenviar_convocatoria(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(ruta.1),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok(Json(r.into()))
@@ -631,7 +637,7 @@ pub async fn segunda_convocatoria(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(r.into())))
@@ -642,6 +648,10 @@ pub async fn segunda_convocatoria(
 #[serde(rename_all = "snake_case")]
 pub enum AccionReunion {
     AbrirRegistro,
+    /// Por orden de quien preside: nadie nuevo entra salvo con la autorización de la mesa.
+    CerrarRegistro,
+    /// Vuelve a recibir asistentes sin autorización individual.
+    ReabrirRegistro,
     Instalar,
     Suspender,
     Reanudar,
@@ -657,8 +667,9 @@ pub struct TransicionPeticion {
     pub motivo: Option<String>,
 }
 
-/// Abre el registro, instala (exige quórum), suspende, reanuda, cierra (cierra las preguntas
-/// abiertas y envía el resumen por WhatsApp) o cancela.
+/// Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra
+/// quien la mesa autoriza como tardío) o lo reabre, instala (exige quórum), suspende, reanuda,
+/// cierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.
 #[utoipa::path(
     post,
     path = "/asambleas/{reunion_id}/transiciones",
@@ -669,7 +680,7 @@ pub struct TransicionPeticion {
     responses(
         (status = OK, description = "Reunión actualizada", body = ReunionRespuesta),
         (status = CONFLICT, description = "Transición inválida (`conflicto_estado`) o sin quórum (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Abrir registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Abrir, cerrar y reabrir el registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn transicionar(
@@ -681,7 +692,11 @@ pub async fn transicionar(
     let id = ruta.1;
     let (u, c, id) = (&state.unidad, &en.ctx, ReunionId::from_uuid(id));
     let r = match p.accion {
-        AccionReunion::AbrirRegistro => uc::abrir_registro(u, &RelojSistema, c, id).await?,
+        AccionReunion::AbrirRegistro => {
+            uc::abrir_registro(u, &RelojSistema, c, id, state.url_web.as_deref()).await?
+        }
+        AccionReunion::CerrarRegistro => cerrar_registro(u, &RelojSistema, c, id).await?,
+        AccionReunion::ReabrirRegistro => reabrir_registro(u, &RelojSistema, c, id).await?,
         AccionReunion::Instalar => uc::instalar(u, &RelojSistema, c, id).await?,
         AccionReunion::Suspender => uc::suspender_o_reanudar(u, &RelojSistema, c, id, true).await?,
         AccionReunion::Reanudar => uc::suspender_o_reanudar(u, &RelojSistema, c, id, false).await?,

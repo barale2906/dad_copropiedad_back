@@ -9,24 +9,24 @@ use application::{
     puertos::{
         RepositorioAsambleas, RepositorioLineasWhatsapp,
         asambleas::{
-            AcuseEntrega, AsistenciaTelefono, Asistente, AsistenteNuevo, BienDeAsistente,
-            BienPadron, BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
-            ConfiguracionReunion, ConteoVotos, DetalleVoto, DirectorioAsambleas, DocumentoReunion,
-            EnvioConvocatoria, EstadoLinea, FotoQuorum, LineaWhatsapp, MensajesLinea,
-            ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden, Reunion,
-            TarifaWhatsapp,
+            AcuseEntrega, AsistenciaTelefono, Asistente, AsistenteNuevo, Autorregistro,
+            AutorregistroNuevo, BienDeAsistente, BienPadron, BienParaPadron, BienPresente,
+            CanalConvocatoria, CoincidenciaMesa, ConfiguracionReunion, ConteoVotos, DetalleVoto,
+            DirectorioAsambleas, DocumentoReunion, EnvioConvocatoria, EstadoLinea, FotoQuorum,
+            LineaWhatsapp, MensajesLinea, OrigenVideo, ParticipacionActa, Poder, PreguntaGuardada,
+            Presencia, PuntoOrden, ReciboRegistrado, Reunion, TarifaWhatsapp, VideoReunion,
         },
     },
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    ArchivoId, AsistenteId, BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal,
-    CargoEleccion, CodigoRotulo, Coeficiente, Conteo, Convocatoria, CuentaId, DominioError,
-    EfectoMora, Escrutinio, EstadoActa, EstadoPoder, EstadoPregunta, EstadoPunto, EstadoReunion,
-    MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId, OpcionPregunta, PersonaId,
-    PoderId, Pregunta, PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReglaMayoria,
-    ReunionId, TenantId, TipoDocumentoReunion, TipoPregunta, TipoReunion, TipoVoto, VotoEmitido,
-    VotosOpcion,
+    ArchivoId, AsistenteId, AutorregistroId, BaseComputo, BienPrivadoId, CalidadRepresentacion,
+    Canal, CargoEleccion, CodigoRotulo, Coeficiente, Conteo, Convocatoria, CuentaId, DominioError,
+    EfectoMora, Escrutinio, EstadoActa, EstadoAutorregistro, EstadoCodigo, EstadoPoder,
+    EstadoPregunta, EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum,
+    MotivoSalida, OpcionId, OpcionPregunta, PersonaId, PoderId, Pregunta, PreguntaId, PresenciaId,
+    PuntoOrdenId, QuorumReunion, ReglaMayoria, ReunionId, TenantId, TipoDocumentoReunion,
+    TipoPregunta, TipoReunion, TipoVoto, VideoReunionId, VotoEmitido, VotosOpcion,
 };
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use sqlx::PgPool;
@@ -86,6 +86,8 @@ struct FilaReunion {
     temporizador_segundos: Option<i32>,
     convocada_en: Option<DateTime<Utc>>,
     registro_abierto_en: Option<DateTime<Utc>>,
+    registro_cerrado_en: Option<DateTime<Utc>>,
+    registro_cerrado_por: Option<Uuid>,
     instalada_en: Option<DateTime<Utc>>,
     cerrada_en: Option<DateTime<Utc>>,
     cancelada_en: Option<DateTime<Utc>>,
@@ -126,6 +128,8 @@ impl TryFrom<FilaReunion> for Reunion {
             },
             convocada_en: f.convocada_en,
             registro_abierto_en: f.registro_abierto_en,
+            registro_cerrado_en: f.registro_cerrado_en,
+            registro_cerrado_por: f.registro_cerrado_por.map(CuentaId::from_uuid),
             instalada_en: f.instalada_en,
             cerrada_en: f.cerrada_en,
             cancelada_en: f.cancelada_en,
@@ -267,6 +271,9 @@ struct FilaAsistente {
     confirmacion_outbox_id: Option<i64>,
     registrado_por: Option<Uuid>,
     creado_en: DateTime<Utc>,
+    tardio_en: Option<DateTime<Utc>>,
+    tardio_aprobado_por: Option<Uuid>,
+    tardio_aprobado_por_nombre: Option<String>,
     presente: bool,
     rotulo: Option<String>,
 }
@@ -288,7 +295,8 @@ impl TransaccionPg {
             FilaAsistente,
             r#"SELECT a.id, a.reunion_id, a.persona_id, p.nombre, a.metodo, a.telefono,
                       a.linea_whatsapp, a.whatsapp_confirmado_en, a.confirmacion_outbox_id,
-                      a.registrado_por, a.creado_en,
+                      a.registrado_por, a.creado_en, a.tardio_en, a.tardio_aprobado_por,
+                      nombre_de_cuenta_de_entidad(a.tardio_aprobado_por) AS tardio_aprobado_por_nombre,
                       EXISTS (SELECT 1 FROM asistente_presencias x
                               WHERE x.asistente_id = a.id AND x.salida_en IS NULL) AS "presente!",
                       (SELECT r.codigo FROM rotulos r
@@ -326,7 +334,7 @@ impl TransaccionPg {
                JOIN padron_reunion pr ON pr.reunion_id = ab.reunion_id
                                      AND pr.bien_privado_id = ab.bien_privado_id
                WHERE ab.asistente_id = ANY($1) AND ab.hasta IS NULL
-               ORDER BY normalizar(b.codigo), ab.bien_privado_id"#,
+               ORDER BY clave_natural(b.codigo), ab.bien_privado_id"#,
             &ids,
         )
         .fetch_all(&mut *self.tx)
@@ -347,6 +355,9 @@ impl TransaccionPg {
                     confirmacion_outbox_id: a.confirmacion_outbox_id,
                     registrado_por: a.registrado_por.map(CuentaId::from_uuid),
                     creado_en: a.creado_en,
+                    tardio_en: a.tardio_en,
+                    tardio_aprobado_por: a.tardio_aprobado_por.map(CuentaId::from_uuid),
+                    tardio_aprobado_por_nombre: a.tardio_aprobado_por_nombre,
                     presente: a.presente,
                     rotulo: a.rotulo.as_deref().map(CodigoRotulo::new).transpose()?,
                     bienes: bienes
@@ -375,7 +386,8 @@ impl TransaccionPg {
                 "SELECT id, titulo, tipo, convocatoria, modalidad, estado, fecha_programada, lugar, enlace_video,
          plazo_respuesta, reunion_origen_id, base_computo, max_bienes_apoderado,
          apoderados_prohibidos, exigir_soporte_poder, efecto_mora, temporizador_segundos,
-         convocada_en, registro_abierto_en, instalada_en, cerrada_en, cancelada_en,
+         convocada_en, registro_abierto_en, registro_cerrado_en, registro_cerrado_por, instalada_en,
+         cerrada_en, cancelada_en,
          motivo_cancelacion, acta_estado, acta_archivo_id, acta_firmada_archivo_id,
          acta_generada_en, acta_aprobada_en, acta_publicada_en, creada_por, creado_en FROM reuniones WHERE id = $1 FOR UPDATE",
                 id.as_uuid()
@@ -388,7 +400,8 @@ impl TransaccionPg {
                 "SELECT id, titulo, tipo, convocatoria, modalidad, estado, fecha_programada, lugar, enlace_video,
          plazo_respuesta, reunion_origen_id, base_computo, max_bienes_apoderado,
          apoderados_prohibidos, exigir_soporte_poder, efecto_mora, temporizador_segundos,
-         convocada_en, registro_abierto_en, instalada_en, cerrada_en, cancelada_en,
+         convocada_en, registro_abierto_en, registro_cerrado_en, registro_cerrado_por, instalada_en,
+         cerrada_en, cancelada_en,
          motivo_cancelacion, acta_estado, acta_archivo_id, acta_firmada_archivo_id,
          acta_generada_en, acta_aprobada_en, acta_publicada_en, creada_por, creado_en FROM reuniones WHERE id = $1",
                 id.as_uuid()
@@ -555,7 +568,8 @@ impl RepositorioAsambleas for TransaccionPg {
                  instalada_en = $19, cerrada_en = $20, cancelada_en = $21,
                  motivo_cancelacion = $22, acta_estado = $23, acta_archivo_id = $24,
                  acta_firmada_archivo_id = $25, acta_generada_en = $26, acta_aprobada_en = $27,
-                 acta_publicada_en = $28, actualizado_en = now()
+                 acta_publicada_en = $28, registro_cerrado_en = $29, registro_cerrado_por = $30,
+                 actualizado_en = now()
              WHERE id = $1",
             r.id.as_uuid(),
             r.titulo,
@@ -587,6 +601,8 @@ impl RepositorioAsambleas for TransaccionPg {
             r.acta_generada_en,
             r.acta_aprobada_en,
             r.acta_publicada_en,
+            r.registro_cerrado_en,
+            r.registro_cerrado_por.map(CuentaId::as_uuid),
         )
         .execute(&mut *self.tx)
         .await
@@ -612,7 +628,8 @@ impl RepositorioAsambleas for TransaccionPg {
             "SELECT id, titulo, tipo, convocatoria, modalidad, estado, fecha_programada, lugar, enlace_video,
          plazo_respuesta, reunion_origen_id, base_computo, max_bienes_apoderado,
          apoderados_prohibidos, exigir_soporte_poder, efecto_mora, temporizador_segundos,
-         convocada_en, registro_abierto_en, instalada_en, cerrada_en, cancelada_en,
+         convocada_en, registro_abierto_en, registro_cerrado_en, registro_cerrado_por, instalada_en,
+         cerrada_en, cancelada_en,
          motivo_cancelacion, acta_estado, acta_archivo_id, acta_firmada_archivo_id,
          acta_generada_en, acta_aprobada_en, acta_publicada_en, creada_por, creado_en
              FROM reuniones
@@ -637,7 +654,8 @@ impl RepositorioAsambleas for TransaccionPg {
             "SELECT id, titulo, tipo, convocatoria, modalidad, estado, fecha_programada, lugar, enlace_video,
          plazo_respuesta, reunion_origen_id, base_computo, max_bienes_apoderado,
          apoderados_prohibidos, exigir_soporte_poder, efecto_mora, temporizador_segundos,
-         convocada_en, registro_abierto_en, instalada_en, cerrada_en, cancelada_en,
+         convocada_en, registro_abierto_en, registro_cerrado_en, registro_cerrado_por, instalada_en,
+         cerrada_en, cancelada_en,
          motivo_cancelacion, acta_estado, acta_archivo_id, acta_firmada_archivo_id,
          acta_generada_en, acta_aprobada_en, acta_publicada_en, creada_por, creado_en
              FROM reuniones WHERE acta_estado = 'publicada' ORDER BY fecha_programada DESC, id"
@@ -786,6 +804,74 @@ impl RepositorioAsambleas for TransaccionPg {
             > 0)
     }
 
+    async fn videos(&mut self, reunion: ReunionId) -> AppResult<Vec<VideoReunion>> {
+        sqlx::query!(
+            "SELECT id, orden, titulo, archivo_id, url FROM videos_reunion WHERE reunion_id = $1
+             ORDER BY orden",
+            reunion.as_uuid()
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| {
+            let origen = match (f.archivo_id, f.url) {
+                (Some(a), None) => OrigenVideo::Archivo(ArchivoId::from_uuid(a)),
+                (None, Some(u)) => OrigenVideo::Url(u),
+                _ => {
+                    return Err(AppError::infra(std::io::Error::other(
+                        "video sin origen único",
+                    )));
+                }
+            };
+            Ok(VideoReunion {
+                id: VideoReunionId::from_uuid(f.id),
+                orden: u16::try_from(f.orden)
+                    .map_err(|_| AppError::infra(std::io::Error::other("orden de video")))?,
+                titulo: f.titulo,
+                origen,
+            })
+        })
+        .collect()
+    }
+
+    async fn agregar_video(&mut self, reunion: ReunionId, v: &VideoReunion) -> AppResult<()> {
+        let (archivo, url) = match &v.origen {
+            OrigenVideo::Archivo(a) => (Some(a.as_uuid()), None),
+            OrigenVideo::Url(u) => (None, Some(u.as_str())),
+        };
+        sqlx::query!(
+            "INSERT INTO videos_reunion (id, tenant_id, reunion_id, orden, titulo, archivo_id, url,
+                                         creado_por)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            v.id.as_uuid(),
+            self.ctx.tenant_id.as_uuid(),
+            reunion.as_uuid(),
+            i16::try_from(v.orden).unwrap_or(i16::MAX),
+            v.titulo,
+            archivo,
+            url,
+            self.ctx.actor_id.map(CuentaId::as_uuid),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(|e| error_escritura(e, "ese lugar de la lista ya está ocupado", "archivo"))?;
+        Ok(())
+    }
+
+    async fn quitar_video(&mut self, reunion: ReunionId, id: VideoReunionId) -> AppResult<bool> {
+        Ok(sqlx::query!(
+            "DELETE FROM videos_reunion WHERE reunion_id = $1 AND id = $2",
+            reunion.as_uuid(),
+            id.as_uuid()
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .rows_affected()
+            > 0)
+    }
+
     async fn bienes_para_padron(&mut self) -> AppResult<Vec<BienParaPadron>> {
         sqlx::query!(
             r#"SELECT b.id, b.coeficiente AS "coeficiente!", t.persona_id AS "representante?"
@@ -846,7 +932,7 @@ impl RepositorioAsambleas for TransaccionPg {
                LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id
                                           AND m.bien_privado_id = pr.bien_privado_id
                WHERE pr.reunion_id = $1
-               ORDER BY normalizar(b.codigo), pr.bien_privado_id"#,
+               ORDER BY clave_natural(b.codigo), pr.bien_privado_id"#,
             reunion.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -863,6 +949,290 @@ impl RepositorioAsambleas for TransaccionPg {
             })
         })
         .collect()
+    }
+
+    async fn bien_de_padron_por_codigo(
+        &mut self,
+        reunion: ReunionId,
+        codigo: &str,
+    ) -> AppResult<Option<BienPadron>> {
+        sqlx::query!(
+            r#"SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,
+                      (m.bien_privado_id IS NOT NULL) AS "moroso!"
+               FROM padron_reunion pr
+               JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id
+               LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id
+                                          AND m.bien_privado_id = pr.bien_privado_id
+               WHERE pr.reunion_id = $1 AND normalizar(b.codigo) = normalizar($2)"#,
+            reunion.as_uuid(),
+            codigo.trim(),
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| {
+            Ok(BienPadron {
+                bien_privado_id: BienPrivadoId::from_uuid(f.bien_privado_id),
+                codigo: f.codigo,
+                coeficiente: coef(f.coeficiente)?,
+                representante: f.representante_persona_id.map(PersonaId::from_uuid),
+                moroso: f.moroso,
+            })
+        })
+        .transpose()
+    }
+
+    async fn fijar_codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+        codigos: &[(BienPrivadoId, String)],
+    ) -> AppResult<()> {
+        let bienes: Vec<Uuid> = codigos.iter().map(|(b, _)| b.as_uuid()).collect();
+        let claves: Vec<String> = codigos.iter().map(|(_, c)| c.clone()).collect();
+        sqlx::query!(
+            "INSERT INTO codigos_registro (tenant_id, reunion_id, bien_privado_id, codigo)
+             SELECT $1, $2, b, c FROM UNNEST($3::uuid[], $4::text[]) AS t(b, c)
+             ON CONFLICT (reunion_id, bien_privado_id)
+             DO UPDATE SET codigo = EXCLUDED.codigo, intentos_fallidos = 0, bloqueado_hasta = NULL",
+            self.ctx.tenant_id.as_uuid(),
+            reunion.as_uuid(),
+            &bienes,
+            &claves,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> AppResult<Vec<(BienPrivadoId, String)>> {
+        Ok(sqlx::query!(
+            "SELECT bien_privado_id, codigo FROM codigos_registro WHERE reunion_id = $1",
+            reunion.as_uuid()
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| (BienPrivadoId::from_uuid(f.bien_privado_id), f.codigo))
+        .collect())
+    }
+
+    async fn codigo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> AppResult<Option<EstadoCodigo>> {
+        sqlx::query!(
+            "SELECT codigo, intentos_fallidos, bloqueado_hasta FROM codigos_registro
+             WHERE reunion_id = $1 AND bien_privado_id = $2 FOR UPDATE",
+            reunion.as_uuid(),
+            bien.as_uuid()
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| {
+            Ok(EstadoCodigo {
+                codigo: f.codigo,
+                intentos_fallidos: entero(i64::from(f.intentos_fallidos), "intentos_fallidos")?,
+                bloqueado_hasta: f.bloqueado_hasta,
+            })
+        })
+        .transpose()
+    }
+
+    async fn guardar_intentos_codigo(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+        intentos_fallidos: u32,
+        bloqueado_hasta: Option<DateTime<Utc>>,
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE codigos_registro SET intentos_fallidos = $3, bloqueado_hasta = $4
+             WHERE reunion_id = $1 AND bien_privado_id = $2",
+            reunion.as_uuid(),
+            bien.as_uuid(),
+            i32::try_from(intentos_fallidos).unwrap_or(i32::MAX),
+            bloqueado_hasta,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn insertar_autorregistro(&mut self, a: &AutorregistroNuevo) -> AppResult<()> {
+        sqlx::query!(
+            "INSERT INTO autorregistros_asamblea (id, tenant_id, reunion_id, bien_privado_id,
+                 nombre, documento, telefono, correo, creado_en)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            a.id.as_uuid(),
+            self.ctx.tenant_id.as_uuid(),
+            a.reunion_id.as_uuid(),
+            a.bien_privado_id.as_uuid(),
+            a.nombre,
+            a.documento,
+            a.telefono,
+            a.correo,
+            a.creado_en,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(|e| {
+            error_escritura(
+                e,
+                "el inmueble ya tiene un registro",
+                "bien privado del padrón",
+            )
+        })?;
+        Ok(())
+    }
+
+    async fn bloquear_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+    ) -> AppResult<Option<Autorregistro>> {
+        sqlx::query!(
+            r#"SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,
+                      a.documento, a.telefono, a.correo, a.estado, a.creado_en, a.resuelto_en,
+                      a.resuelto_por, a.motivo, a.asistente_id,
+                      (a.notificado_en IS NOT NULL) AS "notificado!"
+               FROM autorregistros_asamblea a
+               JOIN bienes_privados b ON b.tenant_id = a.tenant_id AND b.id = a.bien_privado_id
+               WHERE a.id = $1 FOR UPDATE OF a"#,
+            id.as_uuid()
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| {
+            Ok(Autorregistro {
+                id: AutorregistroId::from_uuid(f.id),
+                reunion_id: ReunionId::from_uuid(f.reunion_id),
+                bien_privado_id: BienPrivadoId::from_uuid(f.bien_privado_id),
+                codigo_bien: f.codigo_bien,
+                nombre: f.nombre,
+                documento: f.documento,
+                telefono: f.telefono,
+                correo: f.correo,
+                estado: EstadoAutorregistro::try_from(f.estado.as_str())?,
+                creado_en: f.creado_en,
+                resuelto_en: f.resuelto_en,
+                resuelto_por: f.resuelto_por.map(CuentaId::from_uuid),
+                motivo: f.motivo,
+                asistente_id: f.asistente_id.map(AsistenteId::from_uuid),
+                notificado: f.notificado,
+            })
+        })
+        .transpose()
+    }
+
+    async fn autorregistro_vivo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> AppResult<Option<Autorregistro>> {
+        let id = sqlx::query_scalar!(
+            "SELECT id FROM autorregistros_asamblea
+             WHERE reunion_id = $1 AND bien_privado_id = $2 AND estado IN ('pendiente', 'aprobado')",
+            reunion.as_uuid(),
+            bien.as_uuid()
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        match id {
+            Some(id) => {
+                self.bloquear_autorregistro(AutorregistroId::from_uuid(id))
+                    .await
+            }
+            None => Ok(None),
+        }
+    }
+
+    async fn autorregistros(&mut self, reunion: ReunionId) -> AppResult<Vec<Autorregistro>> {
+        sqlx::query!(
+            r#"SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,
+                      a.documento, a.telefono, a.correo, a.estado, a.creado_en, a.resuelto_en,
+                      a.resuelto_por, a.motivo, a.asistente_id,
+                      (a.notificado_en IS NOT NULL) AS "notificado!"
+               FROM autorregistros_asamblea a
+               JOIN bienes_privados b ON b.tenant_id = a.tenant_id AND b.id = a.bien_privado_id
+               WHERE a.reunion_id = $1
+               ORDER BY a.creado_en DESC, a.id DESC"#,
+            reunion.as_uuid()
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| {
+            Ok(Autorregistro {
+                id: AutorregistroId::from_uuid(f.id),
+                reunion_id: ReunionId::from_uuid(f.reunion_id),
+                bien_privado_id: BienPrivadoId::from_uuid(f.bien_privado_id),
+                codigo_bien: f.codigo_bien,
+                nombre: f.nombre,
+                documento: f.documento,
+                telefono: f.telefono,
+                correo: f.correo,
+                estado: EstadoAutorregistro::try_from(f.estado.as_str())?,
+                creado_en: f.creado_en,
+                resuelto_en: f.resuelto_en,
+                resuelto_por: f.resuelto_por.map(CuentaId::from_uuid),
+                motivo: f.motivo,
+                asistente_id: f.asistente_id.map(AsistenteId::from_uuid),
+                notificado: f.notificado,
+            })
+        })
+        .collect()
+    }
+
+    async fn resolver_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+        estado: EstadoAutorregistro,
+        por: Option<CuentaId>,
+        ahora: DateTime<Utc>,
+        asistente: Option<AsistenteId>,
+        motivo: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE autorregistros_asamblea
+             SET estado = $2, resuelto_en = $3, resuelto_por = $4, asistente_id = $5, motivo = $6
+             WHERE id = $1",
+            id.as_uuid(),
+            estado.as_str(),
+            ahora,
+            por.map(CuentaId::as_uuid),
+            asistente.map(AsistenteId::as_uuid),
+            motivo,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn marcar_autorregistro_notificado(
+        &mut self,
+        id: AutorregistroId,
+        ahora: DateTime<Utc>,
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE autorregistros_asamblea SET notificado_en = $2 WHERE id = $1",
+            id.as_uuid(),
+            ahora
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
     }
 
     async fn buscar_en_padron(
@@ -885,7 +1255,7 @@ impl RepositorioAsambleas for TransaccionPg {
                                             AND ab.hasta IS NULL
                WHERE pr.reunion_id = $1
                  AND (normalizar(b.codigo) LIKE normalizar($2) ESCAPE '\' OR p.documento = $3)
-               ORDER BY normalizar(b.codigo), pr.bien_privado_id
+               ORDER BY clave_natural(b.codigo), pr.bien_privado_id
                LIMIT $4"#,
             reunion.as_uuid(),
             escapar_like(texto),
@@ -1066,6 +1436,25 @@ impl RepositorioAsambleas for TransaccionPg {
             linea,
             confirmado_en,
             confirmacion_outbox_id,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn marcar_asistente_tardio(
+        &mut self,
+        id: AsistenteId,
+        en: DateTime<Utc>,
+        aprobado_por: Option<CuentaId>,
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE asistentes SET tardio_en = $2, tardio_aprobado_por = $3
+             WHERE id = $1 AND tardio_en IS NULL",
+            id.as_uuid(),
+            en,
+            aprobado_por.map(CuentaId::as_uuid),
         )
         .execute(&mut *self.tx)
         .await
@@ -1731,7 +2120,7 @@ impl RepositorioAsambleas for TransaccionPg {
              JOIN bienes_privados b ON b.tenant_id = v.tenant_id AND b.id = v.bien_privado_id
              JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por
              WHERE v.pregunta_id = $1
-             ORDER BY normalizar(b.codigo), v.opcion_id",
+             ORDER BY clave_natural(b.codigo), v.opcion_id",
             pregunta.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -1761,7 +2150,7 @@ impl RepositorioAsambleas for TransaccionPg {
              JOIN bienes_privados b ON b.tenant_id = p.tenant_id AND b.id = p.bien_privado_id
              JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por
              WHERE p.pregunta_id = $1
-             ORDER BY normalizar(b.codigo), p.bien_privado_id",
+             ORDER BY clave_natural(b.codigo), p.bien_privado_id",
             pregunta.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -1853,13 +2242,76 @@ impl RepositorioAsambleas for TransaccionPg {
         Ok(())
     }
 
+    async fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        outbox_id: i64,
+        token_hash: &[u8],
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "INSERT INTO recibos_convocatoria (outbox_id, tenant_id, reunion_id, persona_id, token_hash)
+             VALUES ($1, $2, $3, $4, $5)",
+            outbox_id,
+            self.ctx.tenant_id.as_uuid(),
+            reunion.as_uuid(),
+            persona.as_uuid(),
+            token_hash,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn recibo_por_token(&mut self, token_hash: &[u8]) -> AppResult<Option<ReciboRegistrado>> {
+        Ok(sqlx::query!(
+            "SELECT reunion_id, persona_id, confirmado_en
+             FROM recibos_convocatoria WHERE token_hash = $1",
+            token_hash
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| ReciboRegistrado {
+            reunion_id: ReunionId::from_uuid(f.reunion_id),
+            persona_id: PersonaId::from_uuid(f.persona_id),
+            recibido_en: f.confirmado_en,
+        }))
+    }
+
+    async fn marcar_recibo(&mut self, token_hash: &[u8], ahora: DateTime<Utc>) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE recibos_convocatoria SET confirmado_en = $2
+             WHERE token_hash = $1 AND confirmado_en IS NULL",
+            token_hash,
+            ahora
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
     async fn envios_convocatoria(
         &mut self,
         reunion: ReunionId,
     ) -> AppResult<Vec<EnvioConvocatoria>> {
         sqlx::query!(
             r#"SELECT e.persona_id, p.nombre, e.canal, o.estado AS "estado?", o.enviado_en,
-                      x.estado AS "acuse?"
+                      x.estado AS "acuse?",
+                      CASE WHEN e.canal = 'correo' THEN
+                          (SELECT min(c.confirmado_en) FROM recibos_convocatoria c
+                           WHERE c.tenant_id = e.tenant_id AND c.reunion_id = e.reunion_id
+                             AND c.persona_id = e.persona_id)
+                      END AS "recibido_en?",
+                      ARRAY(SELECT b.codigo
+                            FROM padron_reunion pr
+                            JOIN bienes_privados b
+                              ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id
+                            WHERE pr.reunion_id = e.reunion_id
+                              AND pr.representante_persona_id = e.persona_id
+                            ORDER BY clave_natural(b.codigo)) AS "codigos_bienes!"
                FROM envios_convocatoria e
                JOIN personas p ON p.tenant_id = e.tenant_id AND p.id = e.persona_id
                LEFT JOIN outbox o ON o.id = e.outbox_id
@@ -1876,10 +2328,12 @@ impl RepositorioAsambleas for TransaccionPg {
             Ok(EnvioConvocatoria {
                 persona_id: PersonaId::from_uuid(f.persona_id),
                 nombre: f.nombre,
+                codigos_bienes: f.codigos_bienes,
                 canal: CanalConvocatoria::try_from(f.canal.as_str())?,
                 estado_envio: f.estado.unwrap_or_else(|| "pendiente".into()),
                 acuse: f.acuse,
                 enviado_en: f.enviado_en,
+                recibido_en: f.recibido_en,
             })
         })
         .collect()

@@ -44,6 +44,7 @@ pub mod mayoria;
 pub mod modulo;
 pub mod nit;
 pub mod nomina;
+pub mod orden_natural;
 pub mod organizacion;
 pub mod parqueadero;
 pub mod permisos;
@@ -51,6 +52,7 @@ pub mod pregunta;
 pub mod proteccion_datos;
 pub mod publicidad;
 pub mod quorum;
+pub mod registro_asamblea;
 pub mod reserva;
 pub mod resultados;
 pub mod reunion;
@@ -103,10 +105,10 @@ pub use horario::{ExcepcionHorario, FranjaSemanal, Horario};
 pub use ids::{
     ActivoId, AcuerdoPagoId, AdministradoraId, AgrupacionId, AjusteObligacionId, AnuncianteId,
     AplicacionPagoId, ArchivoId, AsignacionParqueaderoId, AsignacionRolId, AsistenteBienId,
-    AsistenteId, AutorizacionAccesoId, AutorizacionId, BeneficiarioFinalId, BienPrivadoId,
-    CambioCensoId, CampanaCensoId, CampanaId, CargoId, CategoriaTicketId, CausacionMoraId,
-    CentroCostoId, CertificadoCarteraId, CertificadoFirmaId, ComprobanteId, ComunicadoId,
-    ConceptoCobroId, ConceptoRetencionId, ConciliacionId, ConfiguracionContableId,
+    AsistenteId, AutorizacionAccesoId, AutorizacionId, AutorregistroId, BeneficiarioFinalId,
+    BienPrivadoId, CambioCensoId, CampanaCensoId, CampanaId, CargoId, CategoriaTicketId,
+    CausacionMoraId, CentroCostoId, CertificadoCarteraId, CertificadoFirmaId, ComprobanteId,
+    ComunicadoId, ConceptoCobroId, ConceptoRetencionId, ConciliacionId, ConfiguracionContableId,
     ConsentimientoBiometricoId, ContratoLaboralId, ContratoServicioId, ConversacionId,
     CorrespondenciaId, CorteFacturacionId, CreativoId, CredencialId, CuadroCoeficientesId,
     CuentaCobroId, CuentaContableId, CuentaId, CuentaTesoreriaId, CuotaExtraordinariaId,
@@ -126,8 +128,8 @@ pub use ids::{
     ResolucionNumeracionId, RestriccionId, ReunionId, RolId, RotuloId, RubroEstadoFinancieroId,
     RubroPresupuestoId, SesionId, SolicitudProveedorId, SolicitudTitularId, SorteoId,
     SuscripcionId, TarifaIcaId, TarifaIvaId, TasaReferenciaId, TenantId, TicketId,
-    TipoComprobanteId, TitularidadId, UsoExclusivoId, VehiculoId, VersionContratoId, VisitaId,
-    VotoId,
+    TipoComprobanteId, TitularidadId, UsoExclusivoId, VehiculoId, VersionContratoId,
+    VideoReunionId, VisitaId, VotoId,
 };
 pub use importacion::{Documento, EstadoImportacion, ImpedimentoReversion, TipoImportacion};
 pub use mantenimiento::{
@@ -158,6 +160,7 @@ pub use publicidad::{
     FormatoCreativo, ModeloCobro, ObjetivoCampana, Segmentacion,
 };
 pub use quorum::{Convocatoria, Quorum, QuorumReunion};
+pub use registro_asamblea::{EstadoAutorregistro, EstadoCodigo, ResultadoIntento};
 pub use reserva::{
     CanalReserva, CategoriaBienComun, CobroPor, CobroReserva, ConceptoCargo, DestinoCobro,
     EstadoPago, EstadoRecurso, EstadoReserva, Franja, MetodoEntrega, ModalidadCita, ModoAsignacion,
@@ -165,8 +168,8 @@ pub use reserva::{
 };
 pub use resultados::{Conteo, Decision, Escrutinio, ResultadoOpcion, VotosOpcion};
 pub use reunion::{
-    EfectoMora, EstadoActa, EstadoPunto, EstadoReunion, GrupoReunion, Modalidad,
-    TipoDocumentoReunion, TipoReunion,
+    EfectoMora, EstadoActa, EstadoPunto, EstadoReunion, GrupoReunion, MAX_VIDEOS_PROYECCION,
+    Modalidad, TipoDocumentoReunion, TipoReunion, validar_url_video,
 };
 pub use ticket::{
     Calificacion, CanalTicket, EstadoTicket, JornadaHabil, NumeroTicket, Plazo, PlazosTicket,

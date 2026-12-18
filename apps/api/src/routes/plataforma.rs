@@ -285,6 +285,7 @@ pub struct ModuloTerminadoRespuesta {
 }
 
 /// Termina un módulo en una copropiedad desde ahora; el historial de periodos se conserva.
+/// El de asambleas no termina con una reunión convocada, en registro, instalada o suspendida.
 #[utoipa::path(
     delete,
     path = "/copropiedades/{copropiedad_id}/modulos/{modulo}",
@@ -297,6 +298,7 @@ pub struct ModuloTerminadoRespuesta {
     responses(
         (status = OK, description = "Módulo terminado", body = ModuloTerminadoRespuesta),
         (status = FORBIDDEN, description = "Sin `plataforma.modulos.gestionar`", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Asambleas con una reunión programada o en curso: se cierra o cancela antes (`conflicto`)", body = ErrorRespuesta),
         (status = UNPROCESSABLE_ENTITY, description = "Módulo desconocido (`validacion`)", body = ErrorRespuesta),
     )
 )]

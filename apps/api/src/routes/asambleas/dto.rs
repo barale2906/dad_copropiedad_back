@@ -113,6 +113,9 @@ pub struct ReunionRespuesta {
     pub reunion_origen_id: Option<Uuid>,
     pub configuracion: ConfiguracionAsambleaDto,
     pub convocada_en: Option<DateTime<Utc>>,
+    /// Desde cuándo el registro está cerrado por orden de quien preside (`null` = abierto). Con
+    /// el registro cerrado solo entra quien la mesa autoriza (asistente tardío).
+    pub registro_cerrado_en: Option<DateTime<Utc>>,
     pub instalada_en: Option<DateTime<Utc>>,
     pub cerrada_en: Option<DateTime<Utc>>,
     pub motivo_cancelacion: Option<String>,
@@ -139,6 +142,7 @@ impl From<Reunion> for ReunionRespuesta {
             reunion_origen_id: r.reunion_origen_id.map(domain::ReunionId::as_uuid),
             configuracion: r.configuracion.into(),
             convocada_en: r.convocada_en,
+            registro_cerrado_en: r.registro_cerrado_en,
             instalada_en: r.instalada_en,
             cerrada_en: r.cerrada_en,
             motivo_cancelacion: r.motivo_cancelacion,
@@ -209,14 +213,22 @@ pub struct DetalleReunionRespuesta {
 pub struct ConstanciaRespuesta {
     pub persona_id: Uuid,
     pub nombre: String,
+    /// Códigos de los bienes privados que representa la persona en el padrón (por ejemplo
+    /// `T1-101`), para identificarla sin depender del nombre.
+    #[schema(example = json!(["T1-101", "T1-102"]))]
+    pub codigos_bienes: Vec<String>,
     /// `whatsapp` o `correo`.
     #[schema(value_type = crate::esquemas::CanalConvocatoria)]
     pub canal: &'static str,
-    /// `pendiente`, `enviado` o `fallido`.
+    /// `pendiente` (en cola), `enviado` (el servidor de correo o WhatsApp lo aceptó) o
+    /// `fallido`. El correo no tiene acuse de lectura: su prueba es `enviado` con `enviado_en`.
     pub estado_envio: String,
     /// Último acuse de WhatsApp: `sent`, `delivered`, `read` o `failed`.
     pub acuse: Option<String>,
     pub enviado_en: Option<DateTime<Utc>>,
+    /// Solo en correo: cuándo la persona confirmó con el enlace del correo que recibió la
+    /// convocatoria; `null` si todavía no (o si el correo salió sin enlace).
+    pub recibido_en: Option<DateTime<Utc>>,
 }
 
 impl From<EnvioConvocatoria> for ConstanciaRespuesta {
@@ -224,10 +236,12 @@ impl From<EnvioConvocatoria> for ConstanciaRespuesta {
         Self {
             persona_id: e.persona_id.as_uuid(),
             nombre: e.nombre,
+            codigos_bienes: e.codigos_bienes,
             canal: e.canal.as_str(),
             estado_envio: e.estado_envio,
             acuse: e.acuse,
             enviado_en: e.enviado_en,
+            recibido_en: e.recibido_en,
         }
     }
 }
@@ -357,6 +371,10 @@ pub struct AsistenteRespuesta {
     pub bienes: Vec<BienAsistenteRespuesta>,
     /// Último acuse de la plantilla de confirmación (`failed` = «no llegó: entregue rótulo»).
     pub entrega_confirmacion: Option<String>,
+    /// Cuándo se registró con el registro ya cerrado (asistente tardío); `null` si no lo es.
+    pub tardio_en: Option<DateTime<Utc>>,
+    /// Nombre de quien aprobó el ingreso tardío.
+    pub tardio_aprobado_por: Option<String>,
 }
 
 impl AsistenteRespuesta {
@@ -372,6 +390,8 @@ impl AsistenteRespuesta {
             rotulo: a.rotulo.map(String::from),
             bienes: a.bienes.into_iter().map(Into::into).collect(),
             entrega_confirmacion: entrega,
+            tardio_en: a.tardio_en,
+            tardio_aprobado_por: a.tardio_aprobado_por_nombre,
         }
     }
 }

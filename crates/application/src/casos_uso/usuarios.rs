@@ -126,6 +126,7 @@ fn correo_saliente(para: &DireccionCorreo, (asunto, texto): (&str, String)) -> E
     EventoSaliente {
         prioridad: PrioridadSalida::Confirmacion,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: para.clone(),
             asunto: asunto.into(),
             texto,

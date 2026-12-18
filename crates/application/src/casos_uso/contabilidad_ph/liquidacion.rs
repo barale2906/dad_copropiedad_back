@@ -1126,6 +1126,7 @@ where
         tx.encolar(EventoSaliente {
             prioridad: PrioridadSalida::Evento,
             mensaje: MensajeOutbox::Correo(CorreoSaliente {
+                remitente: None,
                 para,
                 asunto: format!("Cuenta de cobro {}", numero_cuenta_cobro(&a.cuenta)),
                 texto: cuerpo,

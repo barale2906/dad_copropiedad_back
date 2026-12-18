@@ -100,6 +100,7 @@ where
     tx.encolar(EventoSaliente {
         prioridad,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: correo,
             asunto,
             texto,

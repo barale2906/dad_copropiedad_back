@@ -174,6 +174,16 @@ aprobadas en Meta y una URL pública que apunte a `:8081` (un túnel como `cloud
 en desarrollo) registrada como webhook `/webhook/whatsapp`. Los correos **sí** funcionan en local
 con Mailpit.
 
+Las asambleas virtuales y mixtas mandan en el correo de la convocatoria los códigos de registro y el
+enlace `…/registro-asamblea/<copropiedad>/<reunión>`: ese enlace se arma con `WEB_URL_PUBLICA` (sin
+ella el correo sale sin enlace pero con los códigos). Para probarlo en local, convoque una asamblea
+mixta y lea el correo en Mailpit; la página pública es la del front y no exige sesión. La migración
+`…490_codigos_y_autorregistro_asamblea` crea `codigos_registro` y `autorregistros_asamblea`.
+`…500_registro_cerrado_y_asistentes_tardios` agrega el cierre del registro (`reuniones.registro_cerrado_en`), la marca de
+asistente tardío y la función `nombre_de_cuenta_de_entidad`; tras actualizar, aplique `make migrar` y reinicie la API.
+`…510_videos_de_proyeccion` agrega `videos_reunion` y admite `video/mp4` y `video/webm` en `archivos`; los videos de la proyección
+se suben desde «Convocar» (hasta 24 MB cada uno, 5 por asamblea) o se definen por URL, y suenan sin sonido hasta que se activa.
+
 ## A8. Problemas frecuentes
 
 | Síntoma | Causa y solución |
@@ -256,6 +266,7 @@ PLATAFORMA_EXIGE_SEGUNDO_FACTOR=true
 REGISTRO_ABIERTO=false
 CONFIAR_PROXY=true
 CORS_ORIGENES=https://app.$DOM
+WEB_URL_PUBLICA=https://app.$DOM
 
 # --- Secretos propios (rotarlos invalida enlaces y QR vigentes) ---
 ARCHIVOS_SECRETO_ENLACES=$(openssl rand -hex 32)
@@ -275,6 +286,7 @@ SMTP_SEGURIDAD=starttls
 SMTP_USUARIO=no-responder@$DOM
 SMTP_CONTRASENA=<contraseña del buzón>
 SMTP_REMITENTE="DAD Copropiedad <no-responder@$DOM>"
+SMTP_MAX_POR_MINUTO=20
 EOF
 chmod 600 .env.produccion
 ```

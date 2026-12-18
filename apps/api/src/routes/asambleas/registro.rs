@@ -153,6 +153,20 @@ pub struct RegistroAsistentePeticion {
     /// `mesa` (el día, cuenta para el quórum; por defecto) o `prerregistro`.
     #[schema(value_type = Option<crate::esquemas::MetodoRegistro>)]
     pub metodo: Option<MetodoRegistro>,
+    /// Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta
+    /// persona: queda como asistente tardío con el nombre de quien lo aprobó.
+    #[serde(default)]
+    pub autorizar_tardio: bool,
+}
+
+/// Autorización de ingreso tardío cuando el registro está cerrado.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ParametrosTardio {
+    /// `true` para abrir el registro un momento y marcar al asistente como tardío (exige
+    /// `asambleas.conducir`).
+    #[serde(default)]
+    pub autorizar_tardio: bool,
 }
 
 /// Registra al asistente al firmar la planilla: cuenta para el quórum de inmediato; con un
@@ -167,9 +181,9 @@ pub struct RegistroAsistentePeticion {
     request_body = RegistroAsistentePeticion,
     responses(
         (status = CREATED, description = "Asistente registrado", body = RegistroRespuesta),
-        (status = CONFLICT, description = "Bien en otro asistente, cargo prohibido o máximo de poderes (`conflicto`)", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Bien en otro asistente, cargo prohibido, máximo de poderes o registro cerrado sin autorizar el ingreso tardío (`conflicto`)", body = ErrorRespuesta),
         (status = UNPROCESSABLE_ENTITY, description = "Sin bienes, teléfono inválido o falta el soporte (`validacion`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn registrar(
@@ -208,6 +222,7 @@ pub async fn registrar(
             rotulo: p.rotulo.as_deref().map(CodigoRotulo::new).transpose()?,
             enviar_confirmacion: p.enviar_confirmacion.unwrap_or(true),
             metodo: p.metodo.unwrap_or(MetodoRegistro::Mesa),
+            autorizar_tardio: p.autorizar_tardio,
         },
     )
     .await?;
@@ -220,22 +235,32 @@ pub async fn registrar(
     path = "/asambleas/{reunion_id}/asistentes/{asistente_id}/poderes",
     tag = ETIQUETA_ASAMBLEAS,
     security(("bearer" = [])),
-    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión"), ("asistente_id" = Uuid, Path, description = "Asistente")),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión"), ("asistente_id" = Uuid, Path, description = "Asistente"), ParametrosTardio),
     request_body = PoderPeticion,
     responses(
         (status = CREATED, description = "Poder registrado", body = AsistenteRespuesta),
-        (status = CONFLICT, description = "Bien ocupado, cargo prohibido o máximo (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Bien ocupado, cargo prohibido, máximo o registro cerrado sin autorizar el ingreso tardío (`conflicto`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn agregar_poder(
     State(state): State<AppState>,
     en: EnCopropiedad,
     Path(ruta): Path<(Uuid, Uuid, Uuid)>,
+    Query(t): Query<ParametrosTardio>,
     Json(p): Json<PoderPeticion>,
 ) -> ApiResult<(StatusCode, Json<AsistenteRespuesta>)> {
     let (r, a) = ids(ruta);
-    let a = uc::registrar_poder(&state.unidad, &RelojSistema, &en.ctx, r, a, p.into()).await?;
+    let a = uc::registrar_poder(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        r,
+        a,
+        p.into(),
+        t.autorizar_tardio,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(a.into())))
 }
 
@@ -260,7 +285,7 @@ pub struct SalidaPeticion {
     responses(
         (status = OK, description = "Salida registrada", body = AsistenteRespuesta),
         (status = CONFLICT, description = "No estaba presente (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn salida(
@@ -289,23 +314,31 @@ pub async fn salida(
     path = "/asambleas/{reunion_id}/asistentes/{asistente_id}/reingreso",
     tag = ETIQUETA_ASAMBLEAS,
     security(("bearer" = [])),
-    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión"), ("asistente_id" = Uuid, Path, description = "Asistente")),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión"), ("asistente_id" = Uuid, Path, description = "Asistente"), ParametrosTardio),
     responses(
         (status = OK, description = "Reingreso registrado", body = AsistenteRespuesta),
-        (status = CONFLICT, description = "Ya estaba presente (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Ya estaba presente, o el registro está cerrado y no se autorizó el ingreso tardío (`conflicto`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn reingreso(
     State(state): State<AppState>,
     en: EnCopropiedad,
     Path(ruta): Path<(Uuid, Uuid, Uuid)>,
+    Query(t): Query<ParametrosTardio>,
 ) -> ApiResult<Json<AsistenteRespuesta>> {
     let (r, a) = ids(ruta);
     Ok(Json(
-        uc::registrar_reingreso(&state.unidad, &RelojSistema, &en.ctx, r, a)
-            .await?
-            .into(),
+        uc::registrar_reingreso(
+            &state.unidad,
+            &RelojSistema,
+            &en.ctx,
+            r,
+            a,
+            t.autorizar_tardio,
+        )
+        .await?
+        .into(),
     ))
 }
 
@@ -327,7 +360,7 @@ pub struct RotuloPeticion {
     responses(
         (status = OK, description = "Rótulo ligado", body = AsistenteRespuesta),
         (status = CONFLICT, description = "El rótulo ya está en uso (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn rotulo(
@@ -363,7 +396,7 @@ pub struct ConfirmacionPeticion {
     responses(
         (status = OK, description = "Confirmación encolada", body = AsistenteRespuesta),
         (status = UNPROCESSABLE_ENTITY, description = "Sin teléfono o sin líneas activas (`validacion`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn confirmacion(
@@ -394,7 +427,7 @@ pub async fn confirmacion(
     params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
     responses(
         (status = OK, description = "Poderes", body = Vec<PoderRespuesta>),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn listar_poderes(
@@ -434,7 +467,7 @@ pub struct RevisionPoderPeticion {
     responses(
         (status = OK, description = "Poder actualizado", body = PoderRespuesta),
         (status = CONFLICT, description = "Transición inválida (`conflicto_estado`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn revisar_poder(

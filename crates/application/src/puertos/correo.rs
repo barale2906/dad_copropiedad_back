@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppResult;
 
-/// Correo listo para enviar. El remitente lo fija el adaptador (configuración), no el mensaje.
+/// Correo listo para enviar. La **dirección** remitente la fija el adaptador (configuración: es
+/// la que tiene SPF/DKIM); el mensaje solo puede cambiar el nombre que se ve y a quién se
+/// responde ([`RemitenteVisible`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CorreoSaliente {
     pub para: DireccionCorreo,
@@ -21,6 +23,20 @@ pub struct CorreoSaliente {
     /// el outbox con el mensaje: que sean pocos y pequeños.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adjuntos: Vec<AdjuntoCorreo>,
+    /// Nombre visible y «Responder a». Lo completa la cola al despachar (con los datos de la
+    /// entidad dueña del mensaje): quien encola no lo fija.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remitente: Option<RemitenteVisible>,
+}
+
+/// Cómo se presenta el remitente sin cambiar la dirección que firma el correo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemitenteVisible {
+    /// Nombre que ve quien recibe, p. ej. el de la copropiedad.
+    pub nombre: String,
+    /// Dirección a la que llegan las respuestas (contacto de la entidad); `None` = sin
+    /// `Reply-To`.
+    pub responder_a: Option<DireccionCorreo>,
 }
 
 /// Archivo adjunto a un correo.

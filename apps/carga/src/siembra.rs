@@ -386,16 +386,8 @@ async fn asamblea_en_registro(
         .await
         .exigir(&[201], "crear la asamblea")?;
     let reunion = r["id"].as_str().context("id de la reunión")?.to_owned();
+    // La ordinaria nace con el orden del día estándar: no hace falta agregar puntos.
     let ruta = format!("{base}/asambleas/{reunion}");
-    c.pedir(
-        "asamblea",
-        Method::POST,
-        &format!("{ruta}/puntos"),
-        Some(t),
-        Some(&json!({ "orden": 1, "titulo": "Quórum" })),
-    )
-    .await
-    .exigir(&[201], "agregar el orden del día")?;
     let conv = c
         .pedir(
             "asamblea",

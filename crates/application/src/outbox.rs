@@ -164,6 +164,7 @@ mod tests {
             },
         });
         let correo = MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: DireccionCorreo::new("a@b.co").expect("válida"),
             asunto: "Asunto".into(),
             texto: "Texto".into(),
@@ -184,6 +185,7 @@ mod tests {
     #[test]
     fn payload_lleva_el_canal_y_se_recupera_igual() {
         let correo = MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: DireccionCorreo::new("a@b.co").expect("válida"),
             asunto: "Asunto".into(),
             texto: "Texto".into(),

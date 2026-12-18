@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE autorregistros_asamblea\n             SET estado = $2, resuelto_en = $3, resuelto_por = $4, asistente_id = $5, motivo = $6\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32fc99895b0282aa54412440f6f2e51162834cbd68583301149e2208538fd566"
+}

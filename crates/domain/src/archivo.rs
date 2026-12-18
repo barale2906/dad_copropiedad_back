@@ -28,6 +28,10 @@ pub enum TipoArchivo {
     Xlsx,
     /// XML de una factura o documento electrónico (solo por ese camino).
     Xml,
+    /// Video corto MP4 de la proyección de una asamblea (solo por ese camino).
+    Mp4,
+    /// Video corto WebM de la proyección de una asamblea (solo por ese camino).
+    Webm,
 }
 
 enum_texto!(TipoArchivo {
@@ -39,6 +43,8 @@ enum_texto!(TipoArchivo {
     Csv => "text/csv",
     Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     Xml => "application/xml",
+    Mp4 => "video/mp4",
+    Webm => "video/webm",
 });
 
 const MB: u64 = 1024 * 1024;
@@ -85,6 +91,7 @@ impl TipoArchivo {
             | Self::Csv
             | Self::Xlsx
             | Self::Xml => 10 * MB,
+            Self::Mp4 | Self::Webm => Self::TAMANO_MAXIMO_VIDEO,
         }
     }
 
@@ -99,7 +106,47 @@ impl TipoArchivo {
             Self::Csv => "csv",
             Self::Xlsx => "xlsx",
             Self::Xml => "xml",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
         }
+    }
+
+    /// Tamaño máximo de un video de la proyección: cortos y livianos, para que carguen rápido en
+    /// el equipo de la sala y quepan en el límite del cuerpo HTTP.
+    pub const TAMANO_MAXIMO_VIDEO: u64 = 24 * MB;
+
+    /// Valida un video de la proyección por su contenido: MP4 (contenedor ISO-BMFF con marca de
+    /// video, no las de imágenes HEIC) o WebM (cabecera EBML), de hasta
+    /// [`Self::TAMANO_MAXIMO_VIDEO`]. Los videos no se admiten por el camino general
+    /// ([`Self::validar`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DominioError::ArchivoVacio`], [`DominioError::TipoArchivoNoAdmitido`] o
+    /// [`DominioError::ArchivoDemasiadoGrande`].
+    pub fn validar_video(contenido: &[u8]) -> Result<Self, DominioError> {
+        // Marcas ISO-BMFF de video: `isom`/`iso2`… (genéricas), `mp41`/`mp42` y `avc1`.
+        const MARCAS_MP4: [&[u8]; 6] = [b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"M4V "];
+        const EBML: &[u8] = &[0x1A, 0x45, 0xDF, 0xA3];
+        if contenido.is_empty() {
+            return Err(DominioError::ArchivoVacio);
+        }
+        let tipo = if contenido.len() >= 12
+            && &contenido[4..8] == b"ftyp"
+            && MARCAS_MP4.contains(&&contenido[8..12])
+        {
+            Self::Mp4
+        } else if contenido.starts_with(EBML) {
+            Self::Webm
+        } else {
+            return Err(DominioError::TipoArchivoNoAdmitido);
+        };
+        if contenido.len() as u64 > Self::TAMANO_MAXIMO_VIDEO {
+            return Err(DominioError::ArchivoDemasiadoGrande {
+                maximo_bytes: Self::TAMANO_MAXIMO_VIDEO,
+            });
+        }
+        Ok(tipo)
     }
 
     /// Tamaño máximo de una imagen de la publicidad (creativos y logos): se muestra en la app y en
@@ -551,6 +598,59 @@ mod pruebas_planillas {
             TipoArchivo::validar_imagen_publicidad(&grande),
             Err(DominioError::ArchivoDemasiadoGrande { .. })
         ));
+    }
+
+    fn mp4(marca: &[u8; 4]) -> Vec<u8> {
+        [&[0, 0, 0, 0x18][..], b"ftyp", marca, &[0; 16][..]].concat()
+    }
+
+    #[test]
+    fn un_video_se_reconoce_por_el_contenido_y_solo_por_su_camino() {
+        assert_eq!(
+            TipoArchivo::validar_video(&mp4(b"isom")),
+            Ok(TipoArchivo::Mp4)
+        );
+        assert_eq!(
+            TipoArchivo::validar_video(&mp4(b"mp42")),
+            Ok(TipoArchivo::Mp4)
+        );
+        assert_eq!(
+            TipoArchivo::validar_video(&[&[0x1A, 0x45, 0xDF, 0xA3][..], &[0; 16][..]].concat()),
+            Ok(TipoArchivo::Webm)
+        );
+        // Las imágenes HEIC también son ISO-BMFF y no son videos; un PDF tampoco.
+        assert_eq!(
+            TipoArchivo::validar_video(&mp4(b"heic")),
+            Err(DominioError::TipoArchivoNoAdmitido)
+        );
+        assert_eq!(
+            TipoArchivo::validar_video(b"%PDF-1.7\x00\x01"),
+            Err(DominioError::TipoArchivoNoAdmitido)
+        );
+        assert_eq!(
+            TipoArchivo::validar_video(b""),
+            Err(DominioError::ArchivoVacio)
+        );
+        // Por el camino general (documentos, fotos) un video no entra.
+        assert_eq!(
+            TipoArchivo::validar(&mp4(b"isom")),
+            Err(DominioError::TipoArchivoNoAdmitido)
+        );
+    }
+
+    #[test]
+    fn un_video_pasado_del_maximo_se_rechaza() {
+        let grande = [
+            &mp4(b"isom")[..],
+            &vec![0; usize::try_from(TipoArchivo::TAMANO_MAXIMO_VIDEO).unwrap_or(0)][..],
+        ]
+        .concat();
+        assert!(matches!(
+            TipoArchivo::validar_video(&grande),
+            Err(DominioError::ArchivoDemasiadoGrande { .. })
+        ));
+        assert_eq!(TipoArchivo::Mp4.as_str(), "video/mp4");
+        assert_eq!(TipoArchivo::Webm.extension(), "webm");
     }
 
     #[test]

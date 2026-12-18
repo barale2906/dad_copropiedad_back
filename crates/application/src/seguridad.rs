@@ -35,6 +35,31 @@ pub fn codigo_numerico() -> AppResult<String> {
     }
 }
 
+/// Código numérico de `digitos` dígitos (entre 1 y 9), uniforme.
+///
+/// # Errors
+///
+/// [`AppError::Validacion`] si `digitos` está fuera de 1 a 9;
+/// [`AppError::Infraestructura`] si el sistema operativo no entrega aleatoriedad.
+pub fn codigo_numerico_de(digitos: u32) -> AppResult<String> {
+    if !(1..=9).contains(&digitos) {
+        return Err(AppError::Validacion(
+            "el código lleva de 1 a 9 dígitos".into(),
+        ));
+    }
+    let modulo = 10u32.pow(digitos);
+    let limite = u32::MAX - (u32::MAX % modulo);
+    loop {
+        let mut bytes = [0u8; 4];
+        getrandom::fill(&mut bytes)
+            .map_err(|e| AppError::infra(std::io::Error::other(e.to_string())))?;
+        let n = u32::from_le_bytes(bytes);
+        if n < limite {
+            return Ok(format!("{:0ancho$}", n % modulo, ancho = digitos as usize));
+        }
+    }
+}
+
 /// SHA-256 en hexadecimal de un token o código (lo único que se guarda).
 pub fn hash_secreto(secreto: &str) -> String {
     hex::encode(Sha256::digest(secreto.as_bytes()))
@@ -52,6 +77,19 @@ pub fn iguales(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_codigo_de_n_digitos_tiene_exactamente_n_digitos() {
+        for digitos in [4, 5] {
+            for _ in 0..200 {
+                let c = codigo_numerico_de(digitos).expect("código");
+                assert_eq!(c.len(), digitos as usize);
+                assert!(c.bytes().all(|b| b.is_ascii_digit()));
+            }
+        }
+        assert!(codigo_numerico_de(0).is_err());
+        assert!(codigo_numerico_de(10).is_err());
+    }
 
     #[test]
     fn tokens_y_codigos_aleatorios() {

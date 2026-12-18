@@ -89,6 +89,16 @@ id_entidad!(
     Uuid::now_v7
 );
 id_entidad!(
+    /// Autorregistro de una persona en una asamblea remota o mixta (lo valida la mesa).
+    AutorregistroId,
+    Uuid::now_v7
+);
+id_entidad!(
+    /// Video de la proyección de una asamblea (un archivo del servidor o una URL definida).
+    VideoReunionId,
+    Uuid::now_v7
+);
+id_entidad!(
     /// Poder con el que un apoderado representa un bien privado en una reunión.
     PoderId,
     Uuid::now_v7

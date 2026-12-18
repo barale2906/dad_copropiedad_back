@@ -11,11 +11,12 @@ use std::future::Future;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    ArchivoId, AsistenteId, BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal, CodigoRotulo,
-    Coeficiente, Conteo, Convocatoria, CuentaId, EfectoMora, Escrutinio, EstadoActa, EstadoPoder,
-    EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId,
-    PersonaId, PoderId, PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReunionId, TenantId,
-    TipoDocumentoReunion, TipoReunion, VotoEmitido, VotosOpcion,
+    ArchivoId, AsistenteId, AutorregistroId, BaseComputo, BienPrivadoId, CalidadRepresentacion,
+    Canal, CodigoRotulo, Coeficiente, Conteo, Convocatoria, CuentaId, EfectoMora, Escrutinio,
+    EstadoActa, EstadoAutorregistro, EstadoCodigo, EstadoPoder, EstadoPunto, EstadoReunion,
+    MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId, PersonaId, PoderId,
+    PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReunionId, TenantId,
+    TipoDocumentoReunion, TipoReunion, VideoReunionId, VotoEmitido, VotosOpcion,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,11 @@ pub struct Reunion {
     pub configuracion: ConfiguracionReunion,
     pub convocada_en: Option<DateTime<Utc>>,
     pub registro_abierto_en: Option<DateTime<Utc>>,
+    /// Desde cuándo el registro está cerrado por orden de quien preside (`None` = abierto): nadie
+    /// nuevo entra al quórum salvo con la aprobación de la mesa (asistente tardío).
+    pub registro_cerrado_en: Option<DateTime<Utc>>,
+    /// Cuenta que cerró el registro.
+    pub registro_cerrado_por: Option<CuentaId>,
     pub instalada_en: Option<DateTime<Utc>>,
     pub cerrada_en: Option<DateTime<Utc>>,
     pub cancelada_en: Option<DateTime<Utc>>,
@@ -106,6 +112,26 @@ pub struct DocumentoReunion {
     pub archivo_id: ArchivoId,
     pub tipo: TipoDocumentoReunion,
     pub titulo: String,
+}
+
+/// Video corto de la proyección: se reproduce en bucle en la sala mientras la gente se registra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoReunion {
+    pub id: VideoReunionId,
+    /// Posición en la lista de reproducción (desde 1).
+    pub orden: u16,
+    pub titulo: String,
+    /// Origen del video: un archivo del servidor o una URL definida.
+    pub origen: OrigenVideo,
+}
+
+/// De dónde sale un [`VideoReunion`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrigenVideo {
+    /// Archivo MP4 o WebM guardado en el almacén de la entidad.
+    Archivo(ArchivoId),
+    /// URL `http` o `https` definida por la entidad (p. ej. de su propio servidor).
+    Url(String),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -171,6 +197,12 @@ pub struct Asistente {
     pub confirmacion_outbox_id: Option<i64>,
     pub registrado_por: Option<CuentaId>,
     pub creado_en: DateTime<Utc>,
+    /// Cuándo se registró con el registro ya cerrado (asistente tardío); `None` = no lo es.
+    pub tardio_en: Option<DateTime<Utc>>,
+    /// Cuenta con `asambleas.conducir` que aprobó el registro tardío.
+    pub tardio_aprobado_por: Option<CuentaId>,
+    /// Nombre de esa cuenta, para mostrarlo en la mesa y en el acta.
+    pub tardio_aprobado_por_nombre: Option<String>,
     /// Tiene una presencia abierta.
     pub presente: bool,
     pub rotulo: Option<CodigoRotulo>,
@@ -321,12 +353,68 @@ domain::enum_texto!(CanalConvocatoria {
 pub struct EnvioConvocatoria {
     pub persona_id: PersonaId,
     pub nombre: String,
+    /// Códigos de los bienes privados del padrón que representa la persona, ordenados.
+    pub codigos_bienes: Vec<String>,
     pub canal: CanalConvocatoria,
     /// Estado en el outbox (`pendiente`, `enviado`, `fallido`).
     pub estado_envio: String,
     /// Último acuse de WhatsApp (`sent`, `delivered`, `read`, `failed`).
     pub acuse: Option<String>,
     pub enviado_en: Option<DateTime<Utc>>,
+    /// Cuándo la persona confirmó con el enlace del correo que recibió la convocatoria
+    /// (solo canal correo, que no tiene acuse de lectura).
+    pub recibido_en: Option<DateTime<Utc>>,
+}
+
+/// Recibo de una convocatoria por correo, tal como lo guarda el sistema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReciboRegistrado {
+    pub reunion_id: ReunionId,
+    pub persona_id: PersonaId,
+    /// `None` mientras no se abra el enlace del correo.
+    pub recibido_en: Option<DateTime<Utc>>,
+}
+
+/// Autorregistro de una persona en una asamblea remota o mixta, tal como lo guarda el sistema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Autorregistro {
+    pub id: AutorregistroId,
+    pub reunion_id: ReunionId,
+    pub bien_privado_id: BienPrivadoId,
+    /// Código del bien (`T1-1101`), para mostrarlo.
+    pub codigo_bien: String,
+    /// Nombre que escribió la persona (dato personal).
+    pub nombre: String,
+    /// Documento que escribió la persona (dato personal).
+    pub documento: String,
+    /// Celular normalizado (dato personal).
+    pub telefono: Option<String>,
+    /// Correo (dato personal).
+    pub correo: Option<String>,
+    pub estado: EstadoAutorregistro,
+    pub creado_en: DateTime<Utc>,
+    pub resuelto_en: Option<DateTime<Utc>>,
+    /// Quién lo aprobó o rechazó.
+    pub resuelto_por: Option<CuentaId>,
+    /// Motivo del rechazo.
+    pub motivo: Option<String>,
+    /// Asistente creado al aprobarlo.
+    pub asistente_id: Option<AsistenteId>,
+    /// Ya se le avisó por correo que quedó aprobado.
+    pub notificado: bool,
+}
+
+/// Autorregistro nuevo (nace pendiente).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorregistroNuevo {
+    pub id: AutorregistroId,
+    pub reunion_id: ReunionId,
+    pub bien_privado_id: BienPrivadoId,
+    pub nombre: String,
+    pub documento: String,
+    pub telefono: Option<String>,
+    pub correo: Option<String>,
+    pub creado_en: DateTime<Utc>,
 }
 
 /// Mensajes de WhatsApp de una reunión, por línea y tipo.
@@ -409,6 +497,27 @@ pub trait RepositorioAsambleas: Send {
         archivo: ArchivoId,
     ) -> impl Future<Output = AppResult<bool>> + Send;
 
+    // --- Videos de la proyección ---
+    /// Videos de la reunión, en el orden de reproducción.
+    fn videos(
+        &mut self,
+        reunion: ReunionId,
+    ) -> impl Future<Output = AppResult<Vec<VideoReunion>>> + Send;
+
+    /// Agrega un video al final de la lista.
+    fn agregar_video(
+        &mut self,
+        reunion: ReunionId,
+        v: &VideoReunion,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Quita un video; `false` si no estaba.
+    fn quitar_video(
+        &mut self,
+        reunion: ReunionId,
+        id: VideoReunionId,
+    ) -> impl Future<Output = AppResult<bool>> + Send;
+
     // --- Padrón y morosos ---
     /// Bienes activos con coeficiente del cuadro vigente y su representante vigente.
     fn bienes_para_padron(&mut self)
@@ -436,6 +545,86 @@ pub trait RepositorioAsambleas: Send {
         texto: &str,
         limite: u32,
     ) -> impl Future<Output = AppResult<Vec<CoincidenciaMesa>>> + Send;
+
+    /// El bien del padrón con ese código (sin tildes ni mayúsculas); `None` si no está.
+    fn bien_de_padron_por_codigo(
+        &mut self,
+        reunion: ReunionId,
+        codigo: &str,
+    ) -> impl Future<Output = AppResult<Option<BienPadron>>> + Send;
+
+    // --- Códigos de registro y autorregistro (asambleas remotas y mixtas) ---
+    /// Fija el código de cada bien (reemplaza el que hubiera y reinicia sus intentos).
+    fn fijar_codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+        codigos: &[(BienPrivadoId, String)],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Código de cada bien de la asamblea.
+    fn codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> impl Future<Output = AppResult<Vec<(BienPrivadoId, String)>>> + Send;
+
+    /// Código de un bien con sus intentos, bloqueado para la transacción.
+    fn codigo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> impl Future<Output = AppResult<Option<EstadoCodigo>>> + Send;
+
+    /// Guarda los intentos fallidos y el bloqueo de un código.
+    fn guardar_intentos_codigo(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+        intentos_fallidos: u32,
+        bloqueado_hasta: Option<DateTime<Utc>>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Guarda un autorregistro pendiente. Falla con conflicto si el bien ya tiene uno vivo.
+    fn insertar_autorregistro(
+        &mut self,
+        a: &AutorregistroNuevo,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Un autorregistro, bloqueado para resolverlo.
+    fn bloquear_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+    ) -> impl Future<Output = AppResult<Option<Autorregistro>>> + Send;
+
+    /// El autorregistro vivo (pendiente o aprobado) de un bien.
+    fn autorregistro_vivo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> impl Future<Output = AppResult<Option<Autorregistro>>> + Send;
+
+    /// Autorregistros de la asamblea, los más recientes primero.
+    fn autorregistros(
+        &mut self,
+        reunion: ReunionId,
+    ) -> impl Future<Output = AppResult<Vec<Autorregistro>>> + Send;
+
+    /// Aprueba o rechaza un autorregistro pendiente.
+    fn resolver_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+        estado: EstadoAutorregistro,
+        por: Option<CuentaId>,
+        ahora: DateTime<Utc>,
+        asistente: Option<AsistenteId>,
+        motivo: Option<&str>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Anota que ya se avisó por correo que el registro quedó aprobado.
+    fn marcar_autorregistro_notificado(
+        &mut self,
+        id: AutorregistroId,
+        ahora: DateTime<Utc>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Reemplaza el listado de morosos (bienes del padrón).
     fn reemplazar_morosos(
@@ -488,6 +677,15 @@ pub trait RepositorioAsambleas: Send {
         &mut self,
         telefono: &str,
     ) -> impl Future<Output = AppResult<Vec<Asistente>>> + Send;
+
+    /// Marca al asistente como tardío (se registró con el registro cerrado) y anota quién lo
+    /// aprobó. Si ya era tardío no cambia nada.
+    fn marcar_asistente_tardio(
+        &mut self,
+        id: AsistenteId,
+        en: DateTime<Utc>,
+        aprobado_por: Option<CuentaId>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Teléfono, línea y confirmación de WhatsApp del asistente.
     fn actualizar_medios(
@@ -728,6 +926,28 @@ pub trait RepositorioAsambleas: Send {
         persona: PersonaId,
         canal: CanalConvocatoria,
         outbox_id: i64,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Guarda el enlace de recibido de un correo de convocatoria (solo el hash del token).
+    fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        outbox_id: i64,
+        token_hash: &[u8],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// El recibo al que pertenece un token (por su hash); `None` si no existe.
+    fn recibo_por_token(
+        &mut self,
+        token_hash: &[u8],
+    ) -> impl Future<Output = AppResult<Option<ReciboRegistrado>>> + Send;
+
+    /// Marca el recibo como confirmado; si ya lo estaba conserva la primera fecha.
+    fn marcar_recibo(
+        &mut self,
+        token_hash: &[u8],
+        ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Constancias de envío de la convocatoria con su acuse.

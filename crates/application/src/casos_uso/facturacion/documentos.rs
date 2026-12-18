@@ -396,6 +396,7 @@ where
     tx.encolar(EventoSaliente {
         prioridad: PrioridadSalida::Evento,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para,
             asunto: format!("{} {numero} · {entidad}", nombre_tipo(d.tipo)),
             texto: format!(

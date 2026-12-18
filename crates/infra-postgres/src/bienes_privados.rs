@@ -137,7 +137,7 @@ impl RepositorioBienesPrivados for TransaccionPg {
             "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,
                     matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,
                     coeficiente
-             FROM bienes_privados ORDER BY normalizar(codigo), id",
+             FROM bienes_privados ORDER BY clave_natural(codigo), id",
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -158,12 +158,15 @@ impl RepositorioBienesPrivados for TransaccionPg {
                       matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,
                       coeficiente
                FROM bienes_privados
-               WHERE ($1::uuid IS NULL OR id > $1)
+               WHERE ($1::uuid IS NULL
+                      OR (clave_natural(codigo), id)
+                         > (SELECT clave_natural(a.codigo), a.id
+                            FROM bienes_privados a WHERE a.id = $1))
                  AND ($2 OR activo)
                  AND ($3::text IS NULL OR tipo = $3)
                  AND ($4::uuid IS NULL OR agrupacion_id = $4)
                  AND ($5::text IS NULL OR normalizar(codigo) LIKE normalizar($5) ESCAPE '\')
-               ORDER BY id
+               ORDER BY clave_natural(codigo), id
                LIMIT $6"#,
             pagina.despues(),
             filtro.incluir_inactivos,
@@ -245,7 +248,7 @@ impl RepositorioBienesPrivados for TransaccionPg {
             "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,
                     matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,
                     coeficiente
-             FROM bienes_privados WHERE bien_principal_id = $1 ORDER BY codigo",
+             FROM bienes_privados WHERE bien_principal_id = $1 ORDER BY clave_natural(codigo)",
             principal.as_uuid(),
         )
         .fetch_all(&mut *self.tx)

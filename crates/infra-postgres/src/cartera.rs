@@ -762,7 +762,7 @@ impl RepositorioCartera for TransaccionPg {
                        WHERE t.bien_privado_id = b.id AND t.es_representante
                          AND t.vigente_hasta IS NULL
                        LIMIT 1) AS deudor_persona_id
-               FROM bienes_privados b ORDER BY normalizar(b.codigo), b.id"#
+               FROM bienes_privados b ORDER BY clave_natural(b.codigo), b.id"#
         )
         .fetch_all(&mut *self.tx)
         .await

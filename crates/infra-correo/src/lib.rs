@@ -112,16 +112,42 @@ impl<T: Transporte> CorreoSmtp<T> {
         })
     }
 
+    /// La dirección es siempre la configurada (la que firma SPF/DKIM); solo cambia el nombre
+    /// visible cuando el mensaje trae el de su entidad. Saltos de línea y comillas se quitan del
+    /// nombre para que no rompan la cabecera.
+    fn remitente_para(&self, correo: &CorreoSaliente) -> Mailbox {
+        let nombre = correo.remitente.as_ref().map(|r| {
+            r.nombre
+                .chars()
+                .filter(|c| !c.is_control() && *c != '"')
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        });
+        match nombre.filter(|n| !n.is_empty()) {
+            Some(nombre) => Mailbox::new(Some(nombre), self.remitente.email.clone()),
+            None => self.remitente.clone(),
+        }
+    }
+
     fn construir(&self, correo: &CorreoSaliente) -> Result<Message, ErrorCorreo> {
         let para: Address = correo
             .para
             .as_str()
             .parse()
             .map_err(|e: lettre::address::AddressError| ErrorCorreo::Mensaje(e.to_string()))?;
-        let constructor = Message::builder()
-            .from(self.remitente.clone())
+        let mut constructor = Message::builder()
+            .from(self.remitente_para(correo))
             .to(Mailbox::new(None, para))
             .subject(&correo.asunto);
+        if let Some(responder_a) = correo
+            .remitente
+            .as_ref()
+            .and_then(|r| r.responder_a.as_ref())
+            .and_then(|d| d.as_str().parse::<Address>().ok())
+        {
+            constructor = constructor.reply_to(Mailbox::new(None, responder_a));
+        }
 
         let texto = SinglePart::builder()
             .header(ContentType::TEXT_PLAIN)
@@ -187,6 +213,7 @@ mod tests {
 
     fn correo(html: Option<&str>) -> CorreoSaliente {
         CorreoSaliente {
+            remitente: None,
             para: DireccionCorreo::new("residente@correo.co").expect("válida"),
             asunto: "Reserva aprobada".into(),
             texto: "Su reserva fue aprobada.".into(),
@@ -212,6 +239,62 @@ mod tests {
         assert!(enviado.contains("To: residente@correo.co"), "{enviado}");
         assert!(enviado.contains("Subject: Reserva aprobada"), "{enviado}");
         assert!(enviado.contains("Content-Type: text/plain"), "{enviado}");
+    }
+
+    #[tokio::test]
+    async fn con_entidad_muestra_su_nombre_y_responde_a_su_contacto_sin_cambiar_la_direccion() {
+        let transporte = TransporteEnMemoria::default();
+        let cliente = CorreoSmtp::new(transporte.clone(), "DAD Copropiedad <no-responder@dad.co>")
+            .expect("remitente válido");
+        let mut c = correo(None);
+        c.remitente = Some(application::puertos::correo::RemitenteVisible {
+            nombre: "Conjunto Los Robles".into(),
+            responder_a: Some(DireccionCorreo::new("admin@losrobles.co").expect("válida")),
+        });
+
+        cliente.enviar(&c).await.expect("se envía");
+
+        let enviado = transporte.0.lock().expect("mutex")[0].clone();
+        assert!(enviado.contains("<no-responder@dad.co>"), "{enviado}");
+        assert!(enviado.contains("Los Robles"), "{enviado}");
+        assert!(!enviado.contains("From: \"DAD Copropiedad\""), "{enviado}");
+        assert!(
+            enviado.contains("Reply-To: admin@losrobles.co"),
+            "{enviado}"
+        );
+    }
+
+    #[tokio::test]
+    async fn un_nombre_con_saltos_de_linea_no_inyecta_cabeceras() {
+        let transporte = TransporteEnMemoria::default();
+        let cliente =
+            CorreoSmtp::new(transporte.clone(), "no-responder@dad.co").expect("remitente válido");
+        let mut c = correo(None);
+        c.remitente = Some(application::puertos::correo::RemitenteVisible {
+            nombre: "Conjunto\r\nBcc: x@y.co".into(),
+            responder_a: None,
+        });
+
+        cliente.enviar(&c).await.expect("se envía");
+
+        let enviado = transporte.0.lock().expect("mutex")[0].clone();
+        assert!(enviado.lines().all(|l| !l.starts_with("Bcc:")), "{enviado}");
+    }
+
+    #[tokio::test]
+    async fn sin_entidad_usa_el_remitente_por_defecto_y_sin_reply_to() {
+        let transporte = TransporteEnMemoria::default();
+        let cliente = CorreoSmtp::new(transporte.clone(), "DAD Copropiedad <no-responder@dad.co>")
+            .expect("remitente válido");
+
+        cliente.enviar(&correo(None)).await.expect("se envía");
+
+        let enviado = transporte.0.lock().expect("mutex")[0].clone();
+        assert!(
+            enviado.contains("From: \"DAD Copropiedad\" <no-responder@dad.co>"),
+            "{enviado}"
+        );
+        assert!(!enviado.contains("Reply-To"), "{enviado}");
     }
 
     #[tokio::test]
@@ -268,6 +351,7 @@ mod tests {
             usuario: None,
             contrasena: None,
             remitente: "DAD Copropiedad <no-responder@localhost.dev>".into(),
+            max_por_minuto: 0,
         };
         assert!(CorreoSmtp::desde_config(&config).is_ok());
     }

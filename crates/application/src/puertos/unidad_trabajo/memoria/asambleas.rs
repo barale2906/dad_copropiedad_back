@@ -3,11 +3,12 @@
 //! rótulo único, `UNIQUE (pregunta_id, bien_privado_id)` y el trigger `validar_participacion`.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::orden_natural::comparar_codigos;
 use domain::{
     ArchivoId, AsistenteId, BienPrivadoId, CalidadRepresentacion, CodigoRotulo, Coeficiente,
-    Conteo, DominioError, EstadoActa, EstadoPregunta, EstadoReunion, Modalidad, MotivoSalida,
-    ParticipacionNueva, PersonaId, PoderId, PreguntaId, PuntoOrdenId, ReunionId, VotoEmitido,
-    VotoNuevo, VotosOpcion,
+    Conteo, CuentaId, DominioError, EstadoActa, EstadoPregunta, EstadoReunion, Modalidad,
+    MotivoSalida, ParticipacionNueva, PersonaId, PoderId, PreguntaId, PuntoOrdenId, ReunionId,
+    VideoReunionId, VotoEmitido, VotoNuevo, VotosOpcion,
 };
 use rust_decimal::Decimal;
 
@@ -18,10 +19,11 @@ use crate::{
     puertos::{
         RepositorioAsambleas,
         asambleas::{
-            Asistente, AsistenteNuevo, BienDeAsistente, BienPadron, BienParaPadron, BienPresente,
-            CanalConvocatoria, CoincidenciaMesa, ConteoVotos, DetalleVoto, DocumentoReunion,
-            EnvioConvocatoria, FotoQuorum, MensajesLinea, ParticipacionActa, Poder,
-            PreguntaGuardada, Presencia, PuntoOrden, Reunion,
+            Asistente, AsistenteNuevo, Autorregistro, AutorregistroNuevo, BienDeAsistente,
+            BienPadron, BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
+            ConteoVotos, DetalleVoto, DocumentoReunion, EnvioConvocatoria, FotoQuorum,
+            MensajesLinea, ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden,
+            ReciboRegistrado, Reunion, VideoReunion,
         },
         copropiedades::CargoVigente,
     },
@@ -34,6 +36,8 @@ pub struct AsistenteMem {
     pub confirmado_en: Option<DateTime<Utc>>,
     pub outbox: Option<i64>,
     pub token: Option<Vec<u8>>,
+    pub tardio_en: Option<DateTime<Utc>>,
+    pub tardio_por: Option<CuentaId>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,12 +50,30 @@ pub struct VinculoMem {
     pub hasta: Option<DateTime<Utc>>,
 }
 
+/// Recibo de un correo de convocatoria en memoria.
+#[derive(Debug, Clone)]
+pub struct ReciboMem {
+    pub reunion: ReunionId,
+    pub persona: PersonaId,
+    pub token_hash: Vec<u8>,
+    pub confirmado_en: Option<DateTime<Utc>>,
+}
+
+/// Código de registro de un bien en memoria.
+#[derive(Debug, Clone)]
+pub struct CodigoMem {
+    pub reunion: ReunionId,
+    pub bien: BienPrivadoId,
+    pub estado: domain::EstadoCodigo,
+}
+
 /// Datos de asambleas en memoria.
 #[derive(Default, Clone)]
 pub struct DatosAsambleas {
     pub reuniones: Vec<Reunion>,
     pub puntos: Vec<(ReunionId, PuntoOrden)>,
     pub documentos: Vec<(ReunionId, DocumentoReunion)>,
+    pub videos: Vec<(ReunionId, VideoReunion)>,
     pub padron: Vec<(ReunionId, BienParaPadron)>,
     pub morosos: Vec<(ReunionId, BienPrivadoId)>,
     pub asistentes: Vec<AsistenteMem>,
@@ -67,6 +89,10 @@ pub struct DatosAsambleas {
     pub avisos_en_vivo: Vec<ReunionId>,
     pub outbox_reunion: Vec<(ReunionId, i64)>,
     pub envios: Vec<(ReunionId, PersonaId, CanalConvocatoria, i64)>,
+    /// Recibos de correo: (reunión, persona, hash del token, cuándo se confirmó).
+    pub recibos: Vec<ReciboMem>,
+    pub codigos: Vec<CodigoMem>,
+    pub autorregistros: Vec<Autorregistro>,
     pub cargos_vigentes: Vec<CargoVigente>,
     pub linea: Option<String>,
     pub siguiente_outbox: i64,
@@ -133,6 +159,9 @@ impl TransaccionEnMemoria {
             confirmacion_outbox_id: m.outbox,
             registrado_por: m.a.registrado_por,
             creado_en: m.a.creado_en,
+            tardio_en: m.tardio_en,
+            tardio_aprobado_por: m.tardio_por,
+            tardio_aprobado_por_nombre: m.tardio_por.map(|c| format!("Cuenta {}", c.as_uuid())),
             presente: self
                 .a()
                 .presencias
@@ -275,6 +304,42 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         Ok(self.a().documentos.len() < antes)
     }
 
+    async fn videos(&mut self, reunion: ReunionId) -> AppResult<Vec<VideoReunion>> {
+        let mut v: Vec<VideoReunion> = self
+            .a()
+            .videos
+            .iter()
+            .filter(|(r, _)| *r == reunion)
+            .map(|(_, v)| v.clone())
+            .collect();
+        v.sort_by_key(|v| v.orden);
+        Ok(v)
+    }
+
+    async fn agregar_video(&mut self, reunion: ReunionId, v: &VideoReunion) -> AppResult<()> {
+        if self
+            .a()
+            .videos
+            .iter()
+            .any(|(r, x)| *r == reunion && x.orden == v.orden)
+        {
+            return Err(AppError::Conflicto(
+                "ese lugar de la lista ya está ocupado".into(),
+            ));
+        }
+        self.datos.asambleas.videos.push((reunion, v.clone()));
+        Ok(())
+    }
+
+    async fn quitar_video(&mut self, reunion: ReunionId, id: VideoReunionId) -> AppResult<bool> {
+        let antes = self.a().videos.len();
+        self.datos
+            .asambleas
+            .videos
+            .retain(|(r, v)| !(*r == reunion && v.id == id));
+        Ok(self.a().videos.len() < antes)
+    }
+
     async fn bienes_para_padron(&mut self) -> AppResult<Vec<BienParaPadron>> {
         Ok(self
             .datos
@@ -326,8 +391,203 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
                 moroso: self.es_moroso(reunion, b.bien_privado_id),
             })
             .collect();
-        v.sort_by(|a, b| a.codigo.cmp(&b.codigo));
+        v.sort_by(|a, b| comparar_codigos(&a.codigo, &b.codigo));
         Ok(v)
+    }
+
+    async fn bien_de_padron_por_codigo(
+        &mut self,
+        reunion: ReunionId,
+        codigo: &str,
+    ) -> AppResult<Option<BienPadron>> {
+        let t = codigo.trim().to_lowercase();
+        Ok(self
+            .padron(reunion)
+            .await?
+            .into_iter()
+            .find(|b| b.codigo.to_lowercase() == t))
+    }
+
+    async fn fijar_codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+        codigos: &[(BienPrivadoId, String)],
+    ) -> AppResult<()> {
+        for (bien, codigo) in codigos {
+            let nuevo = domain::EstadoCodigo {
+                codigo: codigo.clone(),
+                intentos_fallidos: 0,
+                bloqueado_hasta: None,
+            };
+            match self
+                .datos
+                .asambleas
+                .codigos
+                .iter_mut()
+                .find(|c| c.reunion == reunion && c.bien == *bien)
+            {
+                Some(c) => c.estado = nuevo,
+                None => self.datos.asambleas.codigos.push(CodigoMem {
+                    reunion,
+                    bien: *bien,
+                    estado: nuevo,
+                }),
+            }
+        }
+        Ok(())
+    }
+
+    async fn codigos_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> AppResult<Vec<(BienPrivadoId, String)>> {
+        Ok(self
+            .a()
+            .codigos
+            .iter()
+            .filter(|c| c.reunion == reunion)
+            .map(|c| (c.bien, c.estado.codigo.clone()))
+            .collect())
+    }
+
+    async fn codigo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> AppResult<Option<domain::EstadoCodigo>> {
+        Ok(self
+            .a()
+            .codigos
+            .iter()
+            .find(|c| c.reunion == reunion && c.bien == bien)
+            .map(|c| c.estado.clone()))
+    }
+
+    async fn guardar_intentos_codigo(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+        intentos_fallidos: u32,
+        bloqueado_hasta: Option<DateTime<Utc>>,
+    ) -> AppResult<()> {
+        if let Some(c) = self
+            .datos
+            .asambleas
+            .codigos
+            .iter_mut()
+            .find(|c| c.reunion == reunion && c.bien == bien)
+        {
+            c.estado.intentos_fallidos = intentos_fallidos;
+            c.estado.bloqueado_hasta = bloqueado_hasta;
+        }
+        Ok(())
+    }
+
+    async fn insertar_autorregistro(&mut self, a: &AutorregistroNuevo) -> AppResult<()> {
+        if self.a().autorregistros.iter().any(|x| {
+            x.reunion_id == a.reunion_id
+                && x.bien_privado_id == a.bien_privado_id
+                && x.estado != domain::EstadoAutorregistro::Rechazado
+        }) {
+            return Err(AppError::Conflicto("el bien ya tiene un registro".into()));
+        }
+        let codigo_bien = self.codigo(a.bien_privado_id);
+        self.datos.asambleas.autorregistros.push(Autorregistro {
+            id: a.id,
+            reunion_id: a.reunion_id,
+            bien_privado_id: a.bien_privado_id,
+            codigo_bien,
+            nombre: a.nombre.clone(),
+            documento: a.documento.clone(),
+            telefono: a.telefono.clone(),
+            correo: a.correo.clone(),
+            estado: domain::EstadoAutorregistro::Pendiente,
+            creado_en: a.creado_en,
+            resuelto_en: None,
+            resuelto_por: None,
+            motivo: None,
+            asistente_id: None,
+            notificado: false,
+        });
+        Ok(())
+    }
+
+    async fn bloquear_autorregistro(
+        &mut self,
+        id: domain::AutorregistroId,
+    ) -> AppResult<Option<Autorregistro>> {
+        Ok(self.a().autorregistros.iter().find(|a| a.id == id).cloned())
+    }
+
+    async fn autorregistro_vivo_de_bien(
+        &mut self,
+        reunion: ReunionId,
+        bien: BienPrivadoId,
+    ) -> AppResult<Option<Autorregistro>> {
+        Ok(self
+            .a()
+            .autorregistros
+            .iter()
+            .find(|a| {
+                a.reunion_id == reunion
+                    && a.bien_privado_id == bien
+                    && a.estado != domain::EstadoAutorregistro::Rechazado
+            })
+            .cloned())
+    }
+
+    async fn autorregistros(&mut self, reunion: ReunionId) -> AppResult<Vec<Autorregistro>> {
+        let mut v: Vec<_> = self
+            .a()
+            .autorregistros
+            .iter()
+            .filter(|a| a.reunion_id == reunion)
+            .cloned()
+            .collect();
+        v.sort_by_key(|a| std::cmp::Reverse(a.creado_en));
+        Ok(v)
+    }
+
+    async fn resolver_autorregistro(
+        &mut self,
+        id: domain::AutorregistroId,
+        estado: domain::EstadoAutorregistro,
+        por: Option<CuentaId>,
+        ahora: DateTime<Utc>,
+        asistente: Option<AsistenteId>,
+        motivo: Option<&str>,
+    ) -> AppResult<()> {
+        if let Some(a) = self
+            .datos
+            .asambleas
+            .autorregistros
+            .iter_mut()
+            .find(|a| a.id == id)
+        {
+            a.estado = estado;
+            a.resuelto_en = Some(ahora);
+            a.resuelto_por = por;
+            a.asistente_id = asistente;
+            a.motivo = motivo.map(str::to_owned);
+        }
+        Ok(())
+    }
+
+    async fn marcar_autorregistro_notificado(
+        &mut self,
+        id: domain::AutorregistroId,
+        _ahora: DateTime<Utc>,
+    ) -> AppResult<()> {
+        if let Some(a) = self
+            .datos
+            .asambleas
+            .autorregistros
+            .iter_mut()
+            .find(|a| a.id == id)
+        {
+            a.notificado = true;
+        }
+        Ok(())
     }
 
     async fn buscar_en_padron(
@@ -396,6 +656,8 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             confirmado_en: None,
             outbox: None,
             token: None,
+            tardio_en: None,
+            tardio_por: None,
         });
         Ok(())
     }
@@ -481,6 +743,20 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         m.linea = linea.map(str::to_owned);
         m.confirmado_en = confirmado_en;
         m.outbox = confirmacion_outbox_id;
+        Ok(())
+    }
+
+    async fn marcar_asistente_tardio(
+        &mut self,
+        id: AsistenteId,
+        en: DateTime<Utc>,
+        aprobado_por: Option<CuentaId>,
+    ) -> AppResult<()> {
+        let m = self.asistente_mem(id)?;
+        if m.tardio_en.is_none() {
+            m.tardio_en = Some(en);
+            m.tardio_por = aprobado_por;
+        }
         Ok(())
     }
 
@@ -998,6 +1274,49 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         Ok(())
     }
 
+    async fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        _outbox_id: i64,
+        token_hash: &[u8],
+    ) -> AppResult<()> {
+        self.datos.asambleas.recibos.push(ReciboMem {
+            reunion,
+            persona,
+            token_hash: token_hash.to_vec(),
+            confirmado_en: None,
+        });
+        Ok(())
+    }
+
+    async fn recibo_por_token(&mut self, token_hash: &[u8]) -> AppResult<Option<ReciboRegistrado>> {
+        Ok(self
+            .a()
+            .recibos
+            .iter()
+            .find(|r| r.token_hash == token_hash)
+            .map(|r| ReciboRegistrado {
+                reunion_id: r.reunion,
+                persona_id: r.persona,
+                recibido_en: r.confirmado_en,
+            }))
+    }
+
+    async fn marcar_recibo(&mut self, token_hash: &[u8], ahora: DateTime<Utc>) -> AppResult<()> {
+        if let Some(r) = self
+            .datos
+            .asambleas
+            .recibos
+            .iter_mut()
+            .find(|r| r.token_hash == token_hash)
+            && r.confirmado_en.is_none()
+        {
+            r.confirmado_en = Some(ahora);
+        }
+        Ok(())
+    }
+
     async fn envios_convocatoria(
         &mut self,
         reunion: ReunionId,
@@ -1010,10 +1329,31 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             .map(|(_, p, c, _)| EnvioConvocatoria {
                 persona_id: *p,
                 nombre: String::new(),
+                codigos_bienes: {
+                    let mut codigos: Vec<String> = self
+                        .a()
+                        .padron
+                        .iter()
+                        .filter(|(r, b)| *r == reunion && b.representante == Some(*p))
+                        .map(|(_, b)| self.codigo(b.bien_privado_id))
+                        .collect();
+                    codigos.sort_by(|a, b| comparar_codigos(a, b));
+                    codigos
+                },
                 canal: *c,
                 estado_envio: "pendiente".into(),
                 acuse: None,
                 enviado_en: None,
+                recibido_en: if *c == CanalConvocatoria::Correo {
+                    self.a()
+                        .recibos
+                        .iter()
+                        .filter(|r| r.reunion == reunion && r.persona == *p)
+                        .filter_map(|r| r.confirmado_en)
+                        .min()
+                } else {
+                    None
+                },
             })
             .collect())
     }

@@ -347,6 +347,7 @@ mod tests {
             tenant_id: Some(TenantId::nuevo()),
             intentos,
             mensaje: Ok(MensajeOutbox::Correo(CorreoSaliente {
+                remitente: None,
                 para: DireccionCorreo::new(para).expect("válida"),
                 asunto: id.to_string(),
                 texto: "Texto".into(),

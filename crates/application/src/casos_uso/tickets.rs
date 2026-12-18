@@ -1058,6 +1058,7 @@ where
                     prioridad: PrioridadSalida::Evento,
                     mensaje: crate::outbox::MensajeOutbox::Correo(
                         crate::puertos::correo::CorreoSaliente {
+                            remitente: None,
                             para: correo,
                             asunto: format!("Se le asignó el ticket {numero}"),
                             texto: format!(

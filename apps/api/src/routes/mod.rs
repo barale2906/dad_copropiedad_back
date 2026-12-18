@@ -203,6 +203,7 @@ fn cors(origenes: &[String]) -> Option<CorsLayer> {
                 HeaderName::from_static("idempotency-key"),
                 REQUEST_ID,
                 HeaderName::from_static("x-papeleta"),
+                HeaderName::from_static("x-recibo"),
                 HeaderName::from_static("x-enlace-directorio"),
                 HeaderName::from_static("x-pantalla"),
                 HeaderName::from_static("x-comercio"),

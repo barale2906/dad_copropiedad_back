@@ -54,6 +54,10 @@ async fn main() -> anyhow::Result<()> {
         firma_qr,
     );
     state.registro_abierto = seguridad.registro_abierto;
+    state.url_web = shared::config::web_url_publica().context("WEB_URL_PUBLICA inválida")?;
+    if state.url_web.is_none() {
+        tracing::warn!("WEB_URL_PUBLICA no está definida: los correos salen sin enlaces a la web");
+    }
     if seguridad.registro_abierto {
         tracing::warn!("REGISTRO_ABIERTO=true: cualquiera puede crear una cuenta");
     }

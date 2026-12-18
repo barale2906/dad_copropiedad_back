@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
+use domain::orden_natural::{clave_natural, comparar_codigos};
 use domain::{
     BienPrivadoId, Coeficiente, CuadroCoeficientesId, CuentaId, Documento, EstadoCopropiedad,
     EstadoCuadro, FormaCopropiedad, Horario, PersonaId, PlantillaNomenclatura, PuntoAtencionId,
@@ -132,7 +133,7 @@ impl RepositorioBienesPrivados for TransaccionEnMemoria {
 
     async fn todos_los_bienes(&mut self) -> AppResult<Vec<BienPrivado>> {
         let mut v: Vec<_> = self.datos.bienes.values().cloned().collect();
-        v.sort_by(|a, b| a.codigo.as_str().cmp(b.codigo.as_str()));
+        v.sort_by(|a, b| comparar_codigos(a.codigo.as_str(), b.codigo.as_str()));
         Ok(v)
     }
 
@@ -141,7 +142,13 @@ impl RepositorioBienesPrivados for TransaccionEnMemoria {
         filtro: &FiltroBienes,
         pagina: SolicitudPagina,
     ) -> AppResult<Pagina<BienPrivado>> {
-        let filas: Vec<_> = self
+        // Mismo orden que la base: código natural y, a igual código, el id (el cursor es un id).
+        let clave = |b: &BienPrivado| (clave_natural(b.codigo.as_str()), b.id.as_uuid());
+        let desde = pagina
+            .despues()
+            .and_then(|d| self.datos.bienes.values().find(|b| b.id.as_uuid() == d))
+            .map(clave);
+        let mut filas: Vec<_> = self
             .datos
             .bienes
             .values()
@@ -152,10 +159,11 @@ impl RepositorioBienesPrivados for TransaccionEnMemoria {
                     .agrupacion_id
                     .is_none_or(|g| b.agrupacion_id == Some(g))
             })
-            .filter(|b| pagina.despues().is_none_or(|d| b.id.as_uuid() > d))
-            .take(usize::try_from(pagina.filas_a_consultar()).unwrap_or(usize::MAX))
+            .filter(|b| desde.as_ref().is_none_or(|d| clave(b) > *d))
             .cloned()
             .collect();
+        filas.sort_by_key(clave);
+        filas.truncate(usize::try_from(pagina.filas_a_consultar()).unwrap_or(usize::MAX));
         Ok(Pagina::desde_filas(filas, pagina, |b| b.id.as_uuid()))
     }
 

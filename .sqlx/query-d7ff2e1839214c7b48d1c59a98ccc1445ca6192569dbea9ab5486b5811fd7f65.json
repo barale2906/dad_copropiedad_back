@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT codigo, intentos_fallidos, bloqueado_hasta FROM codigos_registro\n             WHERE reunion_id = $1 AND bien_privado_id = $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "codigo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "codigos_registro",
+            "name": "codigo"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "intentos_fallidos",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "codigos_registro",
+            "name": "intentos_fallidos"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "bloqueado_hasta",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "codigos_registro",
+            "name": "bloqueado_hasta"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "d7ff2e1839214c7b48d1c59a98ccc1445ca6192569dbea9ab5486b5811fd7f65"
+}

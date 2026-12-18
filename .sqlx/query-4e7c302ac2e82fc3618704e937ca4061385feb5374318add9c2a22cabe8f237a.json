@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM autorregistros_asamblea\n             WHERE reunion_id = $1 AND bien_privado_id = $2 AND estado IN ('pendiente', 'aprobado')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "autorregistros_asamblea",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4e7c302ac2e82fc3618704e937ca4061385feb5374318add9c2a22cabe8f237a"
+}

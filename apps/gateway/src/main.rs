@@ -25,6 +25,7 @@
 //! - Cobro de la plataforma ([`worker_cobros`]): cortes de las suscripciones y calendario de mora
 //!   (avisos y suspensión en solo lectura).
 
+mod correo;
 mod mensajeria;
 mod routes;
 mod state;
@@ -88,7 +89,10 @@ async fn main() -> anyhow::Result<()> {
     let correo = match SmtpConfig::from_env().context("configuración SMTP inválida")? {
         Some(smtp) => {
             tracing::info!(?smtp, "envío de correo activado");
-            Some(CorreoSmtp::desde_config(&smtp).context("cliente SMTP inválido")?)
+            Some(correo::CorreoConTope::new(
+                CorreoSmtp::desde_config(&smtp).context("cliente SMTP inválido")?,
+                smtp.max_por_minuto,
+            ))
         }
         None => {
             tracing::warn!("SMTP_HOST no está definido: el envío de correo queda desactivado");

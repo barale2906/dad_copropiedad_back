@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use domain::orden_natural::clave_natural;
 use domain::{
     CalidadResidencia, EspecieMascota, Permiso, TipoDocumento, TipoVehiculo,
     importacion::{
@@ -143,9 +144,15 @@ where
             tipo: b.tipo.as_str(),
         })
         .collect();
-    // Por longitud antes que por texto: 101, 102, …, 1001.
-    let natural = |t: &Option<String>| t.as_ref().map(|t| (t.len(), t.clone()));
-    bienes.sort_by_cached_key(|b| (natural(&b.agrupacion), natural(&b.numero), b.codigo.clone()));
+    // Orden natural: 101, 102, …, 1001, y las letras antes que los números.
+    let natural = |t: &Option<String>| t.as_deref().map(clave_natural);
+    bienes.sort_by_cached_key(|b| {
+        (
+            natural(&b.agrupacion),
+            natural(&b.numero),
+            clave_natural(&b.codigo),
+        )
+    });
     Ok(bienes)
 }
 
