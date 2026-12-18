@@ -12,6 +12,10 @@
 //!   (también por temporizador), emitir el voto del asistente por **todos** sus bienes desde
 //!   cualquier canal, resultados y detalle nominal o reservado.
 //! - [`whatsapp`]: el voto y la confirmación de asistencia por WhatsApp (gateway).
+//! - [`autorregistro`]: código de registro por bien y autorregistro de asistentes remotos o
+//!   mixtos, que valida la mesa.
+//! - [`videos`]: videos internos (archivo del servidor o URL definida) que la proyección repite
+//!   en bucle mientras la gente se registra.
 //! - [`acta`]: acta en PDF, firmas escaneadas, aprobación, publicación y libro de actas.
 //! - [`reportes`]: asistencia, votos, participación por canal y costo de WhatsApp.
 //! - [`lineas`]: líneas de WhatsApp y tarifas (plataforma).
@@ -28,11 +32,13 @@
 //!    mezclan votos.
 
 pub mod acta;
+pub mod autorregistro;
 pub mod lineas;
 pub mod quorum;
 pub mod registro;
 pub mod reportes;
 pub mod reuniones;
+pub mod videos;
 pub mod votaciones;
 pub mod whatsapp;
 
@@ -67,6 +73,12 @@ pub(crate) const ACCION_CONVOCAR: AccionAuditoria =
 pub(crate) const ACCION_MOROSOS: AccionAuditoria = AccionAuditoria::new("asambleas.morosos.fijar");
 pub(crate) const ACCION_REGISTRAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.asistente.registrar");
+pub(crate) const ACCION_CERRAR_REGISTRO: AccionAuditoria =
+    AccionAuditoria::new("asambleas.registro.cerrar");
+pub(crate) const ACCION_REABRIR_REGISTRO: AccionAuditoria =
+    AccionAuditoria::new("asambleas.registro.reabrir");
+pub(crate) const ACCION_TARDIO: AccionAuditoria = AccionAuditoria::new("asambleas.registro.tardio");
+pub(crate) const ACCION_VIDEO: AccionAuditoria = AccionAuditoria::new("asambleas.video.editar");
 pub(crate) const ACCION_SALIDA: AccionAuditoria = AccionAuditoria::new("asambleas.asistente.salir");
 pub(crate) const ACCION_REINGRESO: AccionAuditoria =
     AccionAuditoria::new("asambleas.asistente.reingresar");

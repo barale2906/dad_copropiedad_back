@@ -1257,3 +1257,559 @@ async fn el_correo_de_la_convocatoria_trae_un_enlace_que_prueba_el_recibido(pool
     let (s, _) = recibo(&ph, Method::POST, "token-inventado").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+/// Petición sin sesión a la página de registro de remotos: el código del inmueble va en el
+/// cuerpo y es la credencial.
+async fn publica(
+    ph: &Ph,
+    metodo: Method,
+    ruta: &str,
+    cuerpo: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(metodo)
+        .uri(format!("{}{ruta}", ph.base));
+    let body = match cuerpo {
+        Some(c) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(c.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = ph
+        .api
+        .router
+        .clone()
+        .oneshot(req.body(body).expect("petición"))
+        .await
+        .expect("respuesta");
+    let estado = res.status();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.expect("cuerpo");
+    (
+        estado,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// Asamblea mixta convocada (sin abrir el registro) para `n` bienes con documento y correo.
+async fn mixta_convocada(ph: &Ph) -> String {
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(20)).to_rfc3339();
+    let r = ok(
+        ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Asamblea mixta", "tipo": "ordinaria", "modalidad": "mixta",
+            "fecha_programada": fecha, "lugar": "Salón comunal",
+            "enlace_video": "https://meet.example/abc",
+            "configuracion": { "max_bienes_apoderado": 2 }
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let r = id(&r);
+    ok(
+        ph,
+        Method::POST,
+        &format!("/asambleas/{r}/convocatoria"),
+        Some(json!({ "whatsapp": false })),
+        StatusCode::OK,
+    )
+    .await;
+    r
+}
+
+async fn codigo_de_bien(ph: &Ph, reunion: &str, bien: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT codigo FROM codigos_registro WHERE reunion_id = $1::uuid AND bien_privado_id = $2::uuid",
+    )
+    .bind(reunion)
+    .bind(bien)
+    .fetch_one(&ph.api.duenio)
+    .await
+    .expect("código del bien")
+}
+
+fn solicitud_registro(codigo_bien: &str, codigo: &str, documento: &str) -> Value {
+    json!({
+        "codigo_bien": codigo_bien, "codigo": codigo, "nombre": "Ana Pérez",
+        "documento": documento, "telefono": "3001234567", "correo": "ana@correo.co"
+    })
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_remoto_se_registra_con_el_codigo_la_mesa_lo_valida_y_nada_sale_antes_de_abrir(
+    pool: PgPool,
+) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    sqlx::query("UPDATE personas SET documento = '9000' || right(nombre, 1) || '000'")
+        .execute(&ph.api.duenio)
+        .await
+        .expect("documentos");
+    let r = mixta_convocada(&ph).await;
+    let codigo = codigo_de_bien(&ph, &r, &bienes[0]).await;
+    assert_eq!(codigo.len(), 4);
+    let outbox_antes: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox")
+        .fetch_one(&ph.api.duenio)
+        .await
+        .expect("conteo");
+
+    // La página pública muestra la asamblea sin sesión.
+    let (s, ficha) = publica(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/registro-publico"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ficha}");
+    assert_eq!(ficha["modalidad"], "mixta");
+    assert_eq!(ficha["acepta_registro"], true);
+
+    // Con el código correcto queda pendiente; la respuesta no trae datos de nadie más.
+    let ruta = format!("/asambleas/{r}/autorregistro");
+    let (s, a) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", &codigo, "90000000")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["estado"], "pendiente");
+    let outbox_despues: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox")
+        .fetch_one(&ph.api.duenio)
+        .await
+        .expect("conteo");
+    assert_eq!(
+        outbox_despues, outbox_antes,
+        "no sale ningún mensaje antes de validar"
+    );
+
+    // Un segundo registro del mismo inmueble es un conflicto.
+    let (s, _) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", &codigo, "123456")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // La mesa lo ve y lo aprueba.
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let fila = &lista.as_array().expect("lista")[0];
+    assert_eq!(fila["codigo_bien"], "B-0000");
+    assert_eq!(fila["documento_coincide"], true);
+    assert!(
+        fila["representante_documento"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("****")),
+        "el documento del padrón sale enmascarado"
+    );
+    let reg = ok(
+        &ph,
+        Method::POST,
+        &format!(
+            "/asambleas/{r}/autorregistros/{}/aprobar",
+            fila["id"].as_str().expect("id")
+        ),
+        Some(json!({})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reg["asistente"]["presente"], false);
+
+    // Con la asamblea solo convocada todavía no salió la confirmación de WhatsApp.
+    let confirmaciones: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE payload::text LIKE '%confirmar_asistencia%'",
+    )
+    .fetch_one(&ph.api.duenio)
+    .await
+    .expect("conteo");
+    assert_eq!(confirmaciones, 0);
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/transiciones"),
+        Some(json!({ "accion": "abrir_registro" })),
+        StatusCode::OK,
+    )
+    .await;
+    let confirmaciones: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE payload::text LIKE '%confirmar_asistencia%'",
+    )
+    .fetch_one(&ph.api.duenio)
+    .await
+    .expect("conteo");
+    assert_eq!(
+        confirmaciones, 1,
+        "al abrir el registro sale la confirmación"
+    );
+
+    // Quien se registró consulta su estado y recibe la papeleta para entrar.
+    let (s, e) = publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/autorregistro/estado"),
+        Some(json!({ "codigo_bien": "B-0000", "codigo": codigo })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert_eq!(e["estado"], "aprobado");
+    assert!(e["token_papeleta"].is_string());
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn tres_codigos_malos_bloquean_el_inmueble_aunque_la_peticion_responda_error(pool: PgPool) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let r = mixta_convocada(&ph).await;
+    let bueno = codigo_de_bien(&ph, &r, &bienes[0]).await;
+    let malo = if bueno == "0000" { "1111" } else { "0000" };
+    let ruta = format!("/asambleas/{r}/autorregistro");
+
+    let (s, e1) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", malo, "123456")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e1}");
+    let (_, e2) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("NO-EXISTE", &bueno, "123456")),
+    )
+    .await;
+    assert_eq!(
+        e1["error"]["mensaje"], e2["error"]["mensaje"],
+        "no revela cuál falló"
+    );
+    publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", malo, "123456")),
+    )
+    .await;
+    let (s, v) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", malo, "123456")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    assert_eq!(v["error"]["codigo"], "demasiados_intentos");
+
+    // Los fallos persistieron: ni el código correcto entra durante el bloqueo.
+    let (s, _) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", &bueno, "123456")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    let bloqueado: bool = sqlx::query_scalar(
+        "SELECT bloqueado_hasta > now() FROM codigos_registro WHERE reunion_id = $1::uuid AND bien_privado_id = $2::uuid",
+    )
+    .bind(&r)
+    .bind(&bienes[0])
+    .fetch_one(&ph.api.duenio)
+    .await
+    .expect("fila");
+    assert!(bloqueado);
+    // El otro inmueble sigue libre.
+    let otro = codigo_de_bien(&ph, &r, &bienes[1]).await;
+    let (s, _) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0001", &otro, "123456")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn rechazar_libera_el_inmueble_y_la_hoja_de_codigos_sale_en_pdf(pool: PgPool) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let r = mixta_convocada(&ph).await;
+    let codigo = codigo_de_bien(&ph, &r, &bienes[0]).await;
+    let ruta = format!("/asambleas/{r}/autorregistro");
+    publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", &codigo, "999999")),
+    )
+    .await;
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let id_fila = lista[0]["id"].as_str().expect("id").to_owned();
+    assert_eq!(lista[0]["documento_coincide"], false);
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/autorregistros/{id_fila}/rechazar"),
+        Some(json!({ "motivo": "No es el propietario" })),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (s, _) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/autorregistros/{id_fila}/rechazar"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "lo resuelto no cambia");
+    let (s, e) = publica(
+        &ph,
+        Method::POST,
+        &format!("{ruta}/estado"),
+        Some(json!({ "codigo_bien": "B-0000", "codigo": codigo })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(e["estado"], "rechazado");
+    assert_eq!(e["motivo"], "No es el propietario");
+    let (s, _) = publica(
+        &ph,
+        Method::POST,
+        &ruta,
+        Some(solicitud_registro("B-0000", &codigo, "999999")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "el inmueble quedó libre");
+
+    let hoja = format!("{}/asambleas/{r}/codigos-registro/hoja", ph.base);
+    let (s, tipo, pdf) = ph.api.descargar(&hoja, &ph.admin).await;
+    assert_eq!((s, tipo.as_str()), (StatusCode::OK, "application/pdf"));
+    assert!(pdf.starts_with(b"%PDF-"));
+
+    let n = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/codigos-registro/regenerar"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(n["bienes"], 2);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn una_asamblea_presencial_no_tiene_pagina_de_registro_y_el_modulo_se_exige(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    let presencial = en_registro_con(&ph, json!({}), &[]).await;
+    let (s, _) = publica(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{presencial}/registro-publico"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = ph
+        .pedir(
+            Method::GET,
+            &format!("/asambleas/{}/autorregistros", Uuid::now_v7()),
+            None,
+        )
+        .await;
+    assert_ne!(s, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn con_el_registro_cerrado_solo_entra_quien_la_mesa_autoriza_como_tardio(pool: PgPool) {
+    let (ph, bienes, personas) = ph_con_bienes(pool, 3, "0.3").await;
+    let r = en_registro(&ph).await;
+    let (primero, _) = registrar_propietario(&ph, &r, &personas, &bienes, 0).await;
+
+    // Quien preside cierra el registro: la reunión lo informa.
+    let cerrada = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/transiciones"),
+        Some(json!({ "accion": "cerrar_registro" })),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(cerrada["registro_cerrado_en"].is_string(), "{cerrada}");
+    let (s, v) = transicion(&ph, &r, "cerrar_registro").await;
+    assert_eq!(s, StatusCode::CONFLICT, "ya estaba cerrado: {v}");
+
+    // Sin autorización nadie nuevo entra …
+    let cuerpo = json!({ "persona_id": personas[1], "bienes_propios": [bienes[1]] });
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/asistentes"),
+            Some(cuerpo),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["codigo"], "conflicto");
+
+    // … y con ella queda marcado como tardío, con el nombre de quien lo aprobó.
+    let v = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/asistentes"),
+        Some(json!({
+            "persona_id": personas[1], "bienes_propios": [bienes[1]], "autorizar_tardio": true
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(v["asistente"]["presente"], true);
+    assert!(v["asistente"]["tardio_en"].is_string(), "{v}");
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/asistentes"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let por_id = |id_asistente: &str| {
+        lista
+            .as_array()
+            .expect("lista")
+            .iter()
+            .find(|a| a["id"] == id_asistente)
+            .cloned()
+            .expect("asistente")
+    };
+    assert!(por_id(&primero)["tardio_en"].is_null());
+    let tardio = por_id(&id(&v["asistente"]));
+    assert!(
+        tardio["tardio_aprobado_por"].is_string(),
+        "quién lo aprobó: {tardio}"
+    );
+
+    // El registro sigue cerrado para los demás hasta que se reabra.
+    let (s, _) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/asistentes"),
+            Some(json!({ "persona_id": personas[2], "bienes_propios": [bienes[2]] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let abierta = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/transiciones"),
+        Some(json!({ "accion": "reabrir_registro" })),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(abierta["registro_cerrado_en"].is_null());
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/asistentes"),
+        Some(json!({ "persona_id": personas[2], "bienes_propios": [bienes[2]] })),
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn los_videos_de_la_proyeccion_se_suben_se_definen_por_url_y_se_descargan(pool: PgPool) {
+    let (ph, _bienes, _personas) = ph_con_bienes(pool, 3, "0.3").await;
+    let r = en_registro(&ph).await;
+    let ruta = format!("{}/asambleas/{r}/videos", ph.base);
+    let mp4 = [&[0u8, 0, 0, 0x18][..], b"ftypisom", &[0; 32][..]].concat();
+
+    // Un MP4 se sube con el cuerpo tal cual; un PDF disfrazado de video no pasa.
+    let (s, v) = ph
+        .api
+        .subir(
+            &format!("{ruta}?titulo=Bienvenida&nombre=bienvenida.mp4"),
+            &ph.admin,
+            mp4.clone(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(
+        (v["origen"].as_str(), v["orden"].as_u64()),
+        (Some("archivo"), Some(1))
+    );
+    let enlace = v["url"].as_str().expect("url").to_owned();
+    let (s, v) = ph
+        .api
+        .subir(
+            &format!("{ruta}?titulo=Falso&nombre=falso.mp4"),
+            &ph.admin,
+            b"%PDF-1.7\nno es un video".to_vec(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+
+    // Una URL definida: solo http(s).
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/videos/url"),
+        Some(json!({ "titulo": "Cómo votar", "url": "https://medios.ph.co/votar.mp4" })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/videos/url"),
+            Some(json!({ "titulo": "Malo", "url": "javascript:alert(1)" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+
+    // La lista sale en orden, con el enlace firmado del archivo y la URL tal cual.
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/videos"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let lista = lista.as_array().expect("lista");
+    assert_eq!(lista.len(), 2);
+    assert_eq!(lista[0]["tamano_bytes"], mp4.len());
+    assert_eq!(lista[1]["url"], "https://medios.ph.co/votar.mp4");
+
+    // El enlace firmado descarga el video con su tipo.
+    let ruta_descarga = enlace
+        .strip_prefix(comun::URL_PUBLICA)
+        .expect("el enlace es de la API");
+    let (estado, tipo, bytes) = ph.api.descargar(ruta_descarga, &ph.admin).await;
+    assert_eq!(estado, StatusCode::OK);
+    assert_eq!(tipo, "video/mp4");
+    assert_eq!(bytes, mp4);
+
+    // Quitar uno libera su lugar; quitarlo otra vez da 404.
+    let ruta_url = format!("/asambleas/{r}/videos/{}", id(&lista[1]));
+    let (s, _) = ph.pedir(Method::DELETE, &ruta_url, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = ph.pedir(Method::DELETE, &ruta_url, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

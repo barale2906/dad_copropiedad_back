@@ -233,7 +233,10 @@ async fn columnas_personales_estan_clasificadas(pool: PgPool) {
                ('novedades_nomina', 'tipo'), ('novedades_nomina', 'descripcion'),
                ('novedades_nomina', 'cantidad'), ('liquidaciones_nomina', 'ibc'),
                ('liquidaciones_nomina', 'devengos'), ('liquidaciones_nomina', 'neto'),
-               ('lineas_liquidacion_nomina', 'valor'))
+               ('lineas_liquidacion_nomina', 'valor'),
+               ('codigos_registro', 'codigo'), ('autorregistros_asamblea', 'nombre'),
+               ('autorregistros_asamblea', 'documento'), ('autorregistros_asamblea', 'telefono'),
+               ('autorregistros_asamblea', 'correo'), ('autorregistros_asamblea', 'motivo'))
            AND coalesce(col_description(
                    format('%I.%I', c.table_schema, c.table_name)::regclass, c.ordinal_position),
                    '') !~ '^dato_(personal|sensible):'",

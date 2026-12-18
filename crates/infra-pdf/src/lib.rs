@@ -18,7 +18,7 @@ use application::{
     AppError, AppResult,
     puertos::{
         GeneradorActas,
-        actas::{DatosActa, HojaRotulos, PlanillaFirmas, TablaPdf},
+        actas::{DatosActa, HojaCodigos, HojaRotulos, PlanillaFirmas, TablaPdf},
     },
 };
 use serde_json::json;
@@ -29,6 +29,7 @@ pub use qr::GeneradorQrPng;
 const PLANTILLA_ACTA: &str = include_str!("../plantillas/acta.typ");
 const PLANTILLA_ROTULOS: &str = include_str!("../plantillas/rotulos.typ");
 const PLANTILLA_FIRMAS: &str = include_str!("../plantillas/firmas.typ");
+const PLANTILLA_CODIGOS: &str = include_str!("../plantillas/codigos.typ");
 const PLANTILLA_TABLA: &str = include_str!("../plantillas/tabla.typ");
 
 /// Generador de PDF con Typst.
@@ -139,6 +140,14 @@ impl GeneradorActas for GeneradorTypst {
         compilar(
             PLANTILLA_FIRMAS,
             serde_json::to_value(planilla).map_err(AppError::infra)?,
+        )
+        .await
+    }
+
+    async fn hoja_codigos(&self, hoja: &HojaCodigos) -> AppResult<Vec<u8>> {
+        compilar(
+            PLANTILLA_CODIGOS,
+            serde_json::to_value(hoja).map_err(AppError::infra)?,
         )
         .await
     }
@@ -339,6 +348,42 @@ mod tests {
             GeneradorTypst.rotulos(&hoja).await,
             Err(AppError::Validacion(m)) if m.contains("menos por línea")
         ));
+    }
+
+    #[tokio::test]
+    async fn la_hoja_de_codigos_lleva_una_tarjeta_por_propietario_y_cabe_en_varias_hojas() {
+        use application::puertos::actas::{BienConCodigo, TarjetaCodigos};
+        let tarjeta = |i: u32| TarjetaCodigos {
+            propietario: format!("Propietario número {i}"),
+            bienes: vec![
+                BienConCodigo {
+                    bien: format!("T1-{i}"),
+                    codigo: "1025".into(),
+                },
+                BienConCodigo {
+                    bien: format!("T2-{i}"),
+                    codigo: "4471".into(),
+                },
+            ],
+        };
+        let hoja = |n: u32| HojaCodigos {
+            copropiedad: "Alameda del Otoño".into(),
+            reunion: "Asamblea Ordinaria 2026".into(),
+            fecha: "2026-12-20 07:00".into(),
+            enlace: "https://app.example/registro-asamblea/a/b".into(),
+            tarjetas: (1..=n).map(tarjeta).collect(),
+        };
+        let pocas = GeneradorTypst
+            .hoja_codigos(&hoja(4))
+            .await
+            .expect("compila");
+        let muchas = GeneradorTypst
+            .hoja_codigos(&hoja(80))
+            .await
+            .expect("compila");
+        assert!(pocas.starts_with(b"%PDF-"));
+        assert_eq!(paginas(&pocas), 1);
+        assert!(paginas(&muchas) > 1, "80 tarjetas no caben en una hoja");
     }
 
     #[tokio::test]

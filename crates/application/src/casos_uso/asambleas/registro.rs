@@ -20,8 +20,9 @@ use domain::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    ACCION_MOROSOS, ACCION_PODER, ACCION_REGISTRAR, ACCION_REINGRESO, ACCION_REVISAR_PODER,
-    ACCION_ROTULO, ACCION_SALIDA, TxAsambleas, abrir, reunion_de, texto, texto_opcional,
+    ACCION_CERRAR_REGISTRO, ACCION_MOROSOS, ACCION_PODER, ACCION_REABRIR_REGISTRO,
+    ACCION_REGISTRAR, ACCION_REINGRESO, ACCION_REVISAR_PODER, ACCION_ROTULO, ACCION_SALIDA,
+    ACCION_TARDIO, TxAsambleas, abrir, reunion_bloqueada, reunion_de, texto, texto_opcional,
     votaciones::{
         ResultadoVoto, SolicitudVoto, Votante, emitir_en, enviar_pregunta, habilitar_en_abiertas,
     },
@@ -123,6 +124,9 @@ pub struct RegistroAsistente {
     pub enviar_confirmacion: bool,
     /// `Mesa` (el día de la reunión, cuenta para el quórum) o `Prerregistro`.
     pub metodo: MetodoRegistro,
+    /// Con el registro cerrado, quien registra (con `asambleas.conducir`) lo abre un momento
+    /// para esta persona: queda como asistente tardío con la cuenta que lo aprobó.
+    pub autorizar_tardio: bool,
 }
 
 /// Resultado del registro.
@@ -158,7 +162,20 @@ where
 {
     ctx.exigir(Permiso::AsambleasRegistrar)?;
     let mut tx = abrir(unidad, reloj, ctx).await?;
-    let r = reunion_de(&mut tx, registro.reunion_id).await?;
+    let resultado = registrar_en(&mut tx, reloj, ctx, registro).await?;
+    tx.confirmar().await?;
+    Ok(resultado)
+}
+
+/// Lo que hace [`registrar_asistente`] dentro de una transacción ya abierta (sin confirmarla),
+/// para que otro caso de uso —la aprobación de un autorregistro— lo haga junto con lo suyo.
+pub(crate) async fn registrar_en<T: TxAsambleas>(
+    tx: &mut T,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    registro: RegistroAsistente,
+) -> AppResult<ResultadoRegistro> {
+    let r = reunion_de(tx, registro.reunion_id).await?;
     match registro.metodo {
         MetodoRegistro::Mesa if r.estado.admite_registro() => {}
         MetodoRegistro::Prerregistro
@@ -185,8 +202,9 @@ where
             "el asistente debe representar al menos un bien privado".into(),
         ));
     }
+    let tardio = exigir_registro_abierto_o_tardio(ctx, &r, registro.autorizar_tardio)?;
     let ahora = reloj.ahora();
-    let persona = persona_de(&mut tx, &registro.persona).await?;
+    let persona = persona_de(tx, &registro.persona).await?;
     let telefono = match registro
         .telefono
         .as_deref()
@@ -214,6 +232,9 @@ where
         }
     };
 
+    if tardio {
+        marcar_tardio(tx, ctx, &r, asistente_id, ahora).await?;
+    }
     let padron = tx.padron(r.id).await?;
     let mut avisos = Vec::new();
     for bien in &registro.bienes_propios {
@@ -227,7 +248,7 @@ where
                 b.codigo
             )));
         }
-        liberar_si_ausente(&mut tx, &r, *bien, asistente_id, ahora).await?;
+        liberar_si_ausente(tx, &r, *bien, asistente_id, ahora).await?;
         tx.vincular_bien(
             r.id,
             asistente_id,
@@ -246,7 +267,7 @@ where
         }
     }
     for poder in &registro.poderes {
-        let aviso = agregar_poder(&mut tx, ctx, &r, asistente_id, &persona, poder, ahora).await?;
+        let aviso = agregar_poder(tx, ctx, &r, asistente_id, &persona, poder, ahora).await?;
         avisos.extend(aviso);
     }
 
@@ -277,9 +298,9 @@ where
             .await?;
     }
     if registro.enviar_confirmacion && telefono.is_some() {
-        enviar_confirmacion(&mut tx, ctx, &r, asistente_id).await?;
+        enviar_confirmacion(tx, ctx, &r, asistente_id).await?;
     }
-    habilitar_en_abiertas(&mut tx, ctx, &r, asistente_id, ahora).await?;
+    habilitar_en_abiertas(tx, ctx, &r, asistente_id, ahora).await?;
 
     let detalle = DetalleAuditoria::vacio()
         .con("metodo", registro.metodo.as_str())?
@@ -296,12 +317,51 @@ where
         .asistente(asistente_id)
         .await?
         .ok_or(AppError::NoEncontrado("asistente"))?;
-    tx.confirmar().await?;
     Ok(ResultadoRegistro {
         asistente,
         token_papeleta: token,
         avisos,
     })
+}
+
+/// Si el registro está cerrado, solo entra quien la mesa autoriza (asistente tardío), y eso exige
+/// `asambleas.conducir`. Devuelve `true` cuando el registro es tardío.
+fn exigir_registro_abierto_o_tardio(
+    ctx: &Contexto,
+    r: &Reunion,
+    autorizar_tardio: bool,
+) -> AppResult<bool> {
+    if r.registro_cerrado_en.is_none() {
+        return Ok(false);
+    }
+    if !autorizar_tardio {
+        return Err(AppError::Conflicto(
+            "el registro está cerrado: autorice el ingreso tardío o reabra el registro".into(),
+        ));
+    }
+    ctx.exigir(Permiso::AsambleasConducir)?;
+    Ok(true)
+}
+
+/// Marca al asistente como tardío con la cuenta que lo aprobó y lo deja auditado.
+async fn marcar_tardio<T: TxAsambleas>(
+    tx: &mut T,
+    ctx: &Contexto,
+    r: &Reunion,
+    asistente: AsistenteId,
+    ahora: DateTime<Utc>,
+) -> AppResult<()> {
+    tx.marcar_asistente_tardio(asistente, ahora, ctx.actor_id)
+        .await?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_TARDIO, "asistente", asistente.as_uuid()).con_detalle(
+            DetalleAuditoria::vacio().con(
+                "registro_cerrado_en",
+                r.registro_cerrado_en.map(|d| d.to_rfc3339()),
+            )?,
+        ),
+    )
+    .await
 }
 
 fn presencia(asistente: AsistenteId, ctx: &Contexto, ahora: DateTime<Utc>) -> Presencia {
@@ -463,7 +523,8 @@ async fn agregar_poder<T: TxAsambleas>(
 ///
 /// # Errors
 ///
-/// Como [`registrar_asistente`].
+/// Como [`registrar_asistente`]; con el registro cerrado exige `autorizar_tardio` y
+/// `asambleas.conducir`.
 pub async fn registrar_poder<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -471,6 +532,7 @@ pub async fn registrar_poder<U>(
     reunion: ReunionId,
     asistente: AsistenteId,
     poder: PoderRecibido,
+    autorizar_tardio: bool,
 ) -> AppResult<Asistente>
 where
     U: UnidadDeTrabajo,
@@ -482,7 +544,11 @@ where
     if !(r.estado == EstadoReunion::Convocada || r.estado.admite_registro()) {
         return Err(AppError::Conflicto("la reunión no admite registro".into()));
     }
+    let tardio = exigir_registro_abierto_o_tardio(ctx, &r, autorizar_tardio)?;
     let a = asistente_de(&mut tx, reunion, asistente).await?;
+    if tardio {
+        marcar_tardio(&mut tx, ctx, &r, asistente, reloj.ahora()).await?;
+    }
     let persona = tx
         .persona(a.persona_id)
         .await?
@@ -643,13 +709,15 @@ async fn salida_en<T: TxAsambleas>(
 /// # Errors
 ///
 /// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si ya está
-/// presente.
+/// presente o si el registro está cerrado y el asistente nunca había entrado (sin
+/// `autorizar_tardio`, que exige `asambleas.conducir`).
 pub async fn registrar_reingreso<U>(
     unidad: &U,
     reloj: &impl Reloj,
     ctx: &Contexto,
     reunion: ReunionId,
     asistente: AsistenteId,
+    autorizar_tardio: bool,
 ) -> AppResult<Asistente>
 where
     U: UnidadDeTrabajo,
@@ -657,9 +725,36 @@ where
 {
     ctx.exigir(Permiso::AsambleasRegistrar)?;
     let mut tx = abrir(unidad, reloj, ctx).await?;
-    let a = ingreso_en(&mut tx, reloj, ctx, reunion, asistente, ACCION_REINGRESO).await?;
+    let a = ingreso_en(
+        &mut tx,
+        reloj,
+        ctx,
+        reunion,
+        asistente,
+        ACCION_REINGRESO,
+        autorizar_tardio,
+    )
+    .await?;
     tx.confirmar().await?;
     Ok(a)
+}
+
+/// Con el registro cerrado, quien nunca había entrado al quórum (ni es ya un tardío aprobado)
+/// llega tarde: su ingreso necesita la aprobación de la mesa. Quien se retiró y vuelve no.
+async fn llega_con_el_registro_cerrado<T: TxAsambleas>(
+    tx: &mut T,
+    r: &Reunion,
+    a: &Asistente,
+) -> AppResult<bool> {
+    if r.registro_cerrado_en.is_none() || a.tardio_en.is_some() {
+        return Ok(false);
+    }
+    let entro_antes = tx
+        .presencias(r.id)
+        .await?
+        .iter()
+        .any(|p| p.asistente_id == a.id);
+    Ok(!entro_antes)
 }
 
 async fn ingreso_en<T: TxAsambleas>(
@@ -669,6 +764,7 @@ async fn ingreso_en<T: TxAsambleas>(
     reunion: ReunionId,
     asistente: AsistenteId,
     accion: crate::auditoria::AccionAuditoria,
+    autorizar_tardio: bool,
 ) -> AppResult<Asistente> {
     let r = reunion_de(tx, reunion).await?;
     if !r.estado.admite_registro() {
@@ -679,6 +775,10 @@ async fn ingreso_en<T: TxAsambleas>(
         return Err(AppError::Conflicto("el asistente ya está presente".into()));
     }
     let ahora = reloj.ahora();
+    if llega_con_el_registro_cerrado(tx, &r, &a).await? {
+        exigir_registro_abierto_o_tardio(ctx, &r, autorizar_tardio)?;
+        marcar_tardio(tx, ctx, &r, asistente, ahora).await?;
+    }
     tx.abrir_presencia(reunion, &presencia(asistente, ctx, ahora))
         .await?;
     habilitar_en_abiertas(tx, ctx, &r, asistente, ahora).await?;
@@ -690,6 +790,84 @@ async fn ingreso_en<T: TxAsambleas>(
     .await?;
     tx.avisar_en_vivo(reunion).await?;
     asistente_de(tx, reunion, asistente).await
+}
+
+/// Cierra el registro por orden de quien preside: desde ahora nadie nuevo entra al quórum salvo
+/// con la aprobación de la mesa (asistente tardío). Se puede reabrir con [`reabrir_registro`].
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.conducir`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si la reunión no tiene el registro abierto o ya está cerrado.
+pub async fn cerrar_registro<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+) -> AppResult<Reunion>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasConducir)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let mut r = reunion_bloqueada(&mut tx, reunion).await?;
+    if !r.estado.admite_registro() {
+        return Err(AppError::Conflicto(
+            "solo se cierra el registro de una reunión con el registro abierto".into(),
+        ));
+    }
+    if r.registro_cerrado_en.is_some() {
+        return Err(AppError::Conflicto("el registro ya está cerrado".into()));
+    }
+    r.registro_cerrado_en = Some(reloj.ahora());
+    r.registro_cerrado_por = ctx.actor_id;
+    tx.actualizar_reunion(&r).await?;
+    tx.registrar(EventoAuditoria::ok(
+        ACCION_CERRAR_REGISTRO,
+        "reunion",
+        reunion.as_uuid(),
+    ))
+    .await?;
+    tx.avisar_en_vivo(reunion).await?;
+    tx.confirmar().await?;
+    Ok(r)
+}
+
+/// Vuelve a abrir el registro cerrado por error o porque la asamblea decidió recibir más gente.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.conducir`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si el registro no estaba cerrado.
+pub async fn reabrir_registro<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+) -> AppResult<Reunion>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasConducir)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let mut r = reunion_bloqueada(&mut tx, reunion).await?;
+    if r.registro_cerrado_en.is_none() {
+        return Err(AppError::Conflicto("el registro no está cerrado".into()));
+    }
+    r.registro_cerrado_en = None;
+    r.registro_cerrado_por = None;
+    tx.actualizar_reunion(&r).await?;
+    tx.registrar(EventoAuditoria::ok(
+        ACCION_REABRIR_REGISTRO,
+        "reunion",
+        reunion.as_uuid(),
+    ))
+    .await?;
+    tx.avisar_en_vivo(reunion).await?;
+    tx.confirmar().await?;
+    Ok(r)
 }
 
 /// Liga (o cambia) el rótulo del asistente. `None` lo libera.
@@ -1074,7 +1252,22 @@ where
             "en una reunión presencial la asistencia la registra la mesa".into(),
         ));
     }
-    let a = ingreso_en(&mut tx, reloj, ctx, r.id, a.id, super::ACCION_REGISTRAR).await?;
+    if llega_con_el_registro_cerrado(&mut tx, &r, &a).await? {
+        return Err(AppError::Conflicto(
+            "el registro de la asamblea está cerrado: acuda a la mesa para que autorice su ingreso"
+                .into(),
+        ));
+    }
+    let a = ingreso_en(
+        &mut tx,
+        reloj,
+        ctx,
+        r.id,
+        a.id,
+        super::ACCION_REGISTRAR,
+        false,
+    )
+    .await?;
     tx.confirmar().await?;
     Ok(a)
 }

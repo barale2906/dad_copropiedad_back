@@ -1214,6 +1214,13 @@ impl application::puertos::GeneradorActas for PdfFalso {
         Ok(b"%PDF".to_vec())
     }
 
+    async fn hoja_codigos(
+        &self,
+        _: &application::puertos::actas::HojaCodigos,
+    ) -> application::AppResult<Vec<u8>> {
+        Ok(b"%PDF-codigos".to_vec())
+    }
+
     async fn tabla(
         &self,
         _: &application::puertos::actas::TablaPdf,

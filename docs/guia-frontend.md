@@ -676,6 +676,26 @@ El orden de la gestión es:
 3. **Registro** (`…/transiciones` a `en_registro`): la mesa busca en `…/mesa` por código de bien o
    documento, registra al asistente con sus bienes y poderes en un toque; cuenta para el quórum de
    inmediato. Rótulos Code 128 (`POST …/asambleas/rotulos`: `prefijo`, `desde`, `cantidad`, `copias` —ejemplares idénticos de cada número, uno por pregunta votada en papel, 1 a 20— y `por_fila` —cuántos por línea, 1 a 6, sin girar la hoja; por omisión los ejemplares, así cada línea es un número—) para votar con el rótulo; solo llevan barras y código; se pueden imprimir desde que se convoca, sin esperar al registro. Las constancias de la convocatoria llegan ordenadas por el código de los bienes (orden natural).
+   **Remotos y mixtas — código y autorregistro.** Al convocar se genera un código por bien (`…/codigos-registro/hoja` descarga el PDF con una tarjeta por propietario, `asambleas.convocar`; `POST …/codigos-registro/regenerar` invalida los anteriores). La página pública `/registro-asamblea/{copropiedad_id}/{reunion_id}` (sin sesión) usa `GET …/registro-publico` (ficha), `POST …/autorregistro` (inmueble + código + nombre + documento + celular o correo; 201 `pendiente`; 422 con el mismo mensaje para inmueble o código inválidos; 429 `demasiados_intentos` tras tres fallos, 15 min) y `POST …/autorregistro/estado` (estado y, aprobado, `token_papeleta` nuevo para abrir la papeleta). La mesa (`asambleas.registrar`) lista `GET …/autorregistros` (con el representante del padrón y su documento enmascarado, y `documento_coincide`), aprueba (`…/autorregistros/{id}/aprobar`, con `soporte_archivo_id` si entra como apoderado) o rechaza (`…/rechazar`, motivo). **Ningún mensaje sale antes de la validación y de abrir el registro**: avíselo en la interfaz. Aprobar no cuenta para el quórum: la persona ingresa con su papeleta.
+   **Cierre del registro y tardíos** (`asambleas.conducir`): `POST …/transiciones` con
+   `{accion:"cerrar_registro"}` o `{accion:"reabrir_registro"}`; la reunión trae
+   `registro_cerrado_en` (`null` = abierto). Con el registro cerrado, registrar un asistente nuevo
+   (`POST …/asistentes`), agregar un poder (`POST …/poderes?autorizar_tardio=`), reingresar a quien
+   nunca estuvo presente (`POST …/reingreso?autorizar_tardio=`) o aprobar un autorregistro
+   (`autorizar_tardio` en el cuerpo) responde 409 `conflicto`; repitiendo la petición con
+   `autorizar_tardio: true` (solo con `asambleas.conducir`) entra y queda marcado: el asistente
+   trae `tardio_en` y `tardio_aprobado_por` (nombre de quien lo aprobó). La papeleta de quien nunca
+   entró responde 409 mientras el registro esté cerrado: debe acudir a la mesa.
+
+   **Videos de la proyección** (hasta 5 por asamblea): la pantalla de la sala los repite en bucle
+   mientras el registro está abierto. `GET …/videos` (`asambleas.ver`) los lista en orden con
+   `url` (la definida, o el enlace firmado de una hora del archivo, que la pantalla debe
+   **descargar completo** con `fetch` y reproducir desde un `blob:`: así el bucle no depende de que
+   el enlace siga vivo). Preparar (`asambleas.convocar`): `POST …/videos?titulo=&nombre=` con el
+   video como cuerpo binario (MP4 o WebM, hasta 24 MB; 422 si no lo es), `POST …/videos/url`
+   `{titulo, url}` (`http`/`https`, 422 si no vale) y `DELETE …/videos/{video_id}`; 409 si la
+   asamblea terminó o ya hay cinco.
+
 4. **Instalación** (exige quórum) y conducción: `GET …/quorum`, tablero en vivo por WebSocket
    (§14), puntos que avanzan, salidas y reingresos. Sin quórum en primera:
    `…/segunda-convocatoria`.

@@ -139,6 +139,46 @@ fecha) sí. La constancia del correo trae `recibido_en` y todas traen `codigos_b
 que representa la persona). Los códigos de bienes se ordenan en orden natural (`clave_natural`)
 en todos los listados.
 
+**2026-12-17: código de registro por bien y autorregistro de remotos.** En una asamblea virtual o
+mixta la persona se registra sola, sin QR ni WhatsApp de por medio: al convocar se genera un código
+de 4 dígitos por bien y asamblea (5 desde 10 000 bienes; el mismo número puede repetirse entre
+asambleas y copropiedades, solo importa el par asamblea-bien). Llega con el correo de la
+convocatoria junto con el enlace de registro, y la hoja de códigos en PDF cubre a quien no tiene
+correo. En la página pública escribe inmueble, código, nombre, documento y celular o correo, y
+queda **pendiente**: la mesa lo compara con el representante del padrón y lo aprueba o rechaza, y
+ningún mensaje sale hasta que la mesa valide y la asamblea tenga el registro abierto (al abrirlo
+salen los diferidos). Tres fallos con el código de un bien lo bloquean 15 minutos; los intentos se
+guardan aunque la petición termine en error, y el error no revela si falló el inmueble o el código.
+El código se guarda en claro: es un PIN corto de una sola asamblea, cifrarlo con una llave maestra
+no aportaría protección real y la defensa es el bloqueo, el límite por IP, el aislamiento por RLS y
+la validación humana. Riesgo conocido: el bloqueo es por bien, así que un ataque repartido entre
+muchos bienes depende del límite por IP y de la validación de la mesa. Presencial y mixta en sala
+no usan código: la mesa captura el celular mientras la persona firma y se le envía la plantilla
+de confirmación.
+
+**2026-12-17: cierre del registro y asistentes tardíos.** Quien preside puede ordenar el cierre del
+registro (`cerrar_registro`; `reabrir_registro` lo revierte), con `asambleas.conducir`. No es un
+estado nuevo de la reunión sino una marca (`registro_cerrado_en/por`) que solo vale con el registro
+abierto: así no se toca la máquina de estados ni lo que ya depende de ella. Cerrado, ninguna vía
+suma gente nueva al quórum (mesa, prerregistro, aprobación de un autorregistro, poder nuevo o
+papeleta de quien nunca estuvo presente) y todas responden 409. Quien llega tarde entra con
+`autorizar_tardio` y el permiso `asambleas.conducir`: el registro se abre **un momento solo para esa
+persona**, en la misma transacción, sin reabrirlo para los demás, y el asistente queda marcado
+`tardio_en` con la cuenta que lo aprobó (su nombre se resuelve con una función `SECURITY DEFINER`
+porque las cuentas son de otro ámbito) y auditado como `asambleas.registro.tardio`. Quien ya había
+estado presente y se retiró vuelve sin autorización.
+
+**2026-12-17: videos internos en la proyección.** Mientras la gente se registra, la pantalla de la
+sala repite en bucle videos cortos de la entidad (bienvenida, cómo votar). Son propios: un archivo
+MP4 o WebM guardado en el almacén (`videos_reunion.archivo_id`) o una URL `http(s)` definida
+(`videos_reunion.url`, exactamente una de las dos por `CHECK`); no se incrustan servicios de
+terceros, que rastrean a quien mira y se caen sin aviso. Los videos solo entran por su propio
+camino de validación (`TipoArchivo::validar_video`, por contenido, hasta 24 MB) para que el camino
+general de documentos y fotos no los admita. La lista admite hasta cinco y se prepara con
+`asambleas.convocar`; el enlace firmado de una hora lo entrega la lista a quien tiene
+`asambleas.ver`, y la pantalla descarga el archivo completo y lo repite desde la memoria (no
+hace falta `Range`). Quitar un video no borra el archivo del almacén.
+
 **2026-12-17: remitente de los correos y ritmo.** La dirección que firma todo correo es la de la
 plataforma (`SMTP_REMITENTE`, con SPF/DKIM/DMARC); usar la de cada copropiedad sin su DNS lo
 haría fallar la autenticación. Lo que cambia por entidad es el nombre visible y el «Responder a»

@@ -147,6 +147,37 @@ pub struct PlanillaFirmas {
     pub generada: String,
 }
 
+/// Un bien con su código de registro, tal como se imprime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BienConCodigo {
+    /// Código del bien privado (`T1-1101`).
+    pub bien: String,
+    /// Código de registro de esa asamblea.
+    pub codigo: String,
+}
+
+/// Tarjeta de un propietario: sus bienes con el código de cada uno.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TarjetaCodigos {
+    /// Representante del padrón (o «Sin representante»).
+    pub propietario: String,
+    pub bienes: Vec<BienConCodigo>,
+}
+
+/// Hoja de códigos de registro para recortar y entregar a cada propietario (asambleas remotas y
+/// mixtas).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HojaCodigos {
+    pub copropiedad: String,
+    /// Título de la reunión.
+    pub reunion: String,
+    /// Fecha y hora local de la reunión.
+    pub fecha: String,
+    /// Dirección de la página de registro; vacía si el servidor no tiene `WEB_URL_PUBLICA`.
+    pub enlace: String,
+    pub tarjetas: Vec<TarjetaCodigos>,
+}
+
 /// Generación de documentos PDF (actas, rótulos, libros del censo).
 pub trait GeneradorActas: Send + Sync {
     /// PDF del acta.
@@ -160,6 +191,9 @@ pub trait GeneradorActas: Send + Sync {
         &self,
         planilla: &PlanillaFirmas,
     ) -> impl Future<Output = AppResult<Vec<u8>>> + Send;
+
+    /// PDF con una tarjeta por propietario con los códigos de registro de sus bienes.
+    fn hoja_codigos(&self, hoja: &HojaCodigos) -> impl Future<Output = AppResult<Vec<u8>>> + Send;
 
     /// PDF horizontal con una tabla (libros del censo).
     fn tabla(&self, tabla: &TablaPdf) -> impl Future<Output = AppResult<Vec<u8>>> + Send;

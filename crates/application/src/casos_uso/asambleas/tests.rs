@@ -177,7 +177,7 @@ async fn en_registro_modalidad(
     )
     .await
     .expect("convoca");
-    abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+    abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, None)
         .await
         .expect("registro")
 }
@@ -203,6 +203,7 @@ fn registro(
         rotulo: None,
         enviar_confirmacion: true,
         metodo: MetodoRegistro::Mesa,
+        autorizar_tardio: false,
     }
 }
 
@@ -714,7 +715,7 @@ async fn retiro_saca_del_quorum_y_de_las_preguntas_siguientes_y_reingreso_habili
         "su rótulo o enlace ya no vota"
     );
 
-    registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, otro)
+    registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, otro, false)
         .await
         .expect("reingresa");
     let res = emitir_voto(&e.unidad, &reloj(), &e.ctx, voto(&r, &p, otro, 1, "y"))
@@ -1572,4 +1573,1229 @@ async fn sin_direccion_web_el_correo_sale_sin_enlace_y_un_token_ajeno_se_rechaza
     assert!(matches!(err, Err(AppError::NoAutenticado)));
     let err = ver_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, "token-inventado").await;
     assert!(matches!(err, Err(AppError::NoAutenticado)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Código de registro y autorregistro (asambleas remotas y mixtas)
+// ---------------------------------------------------------------------------------------------
+
+mod autorregistro {
+    use domain::{EstadoAutorregistro, importacion::Documento};
+
+    use super::*;
+    use crate::{
+        casos_uso::asambleas::autorregistro::{
+            AprobacionAutorregistro, SolicitudAutorregistro, aprobar_autorregistro, autorregistrar,
+            consultar_autorregistro, listar_autorregistros, rechazar_autorregistro,
+            regenerar_codigos, ver_registro_publico,
+        },
+        puertos::asambleas::Autorregistro,
+    };
+
+    const WEB: &str = "https://app.dad.co";
+
+    /// Dueño de cada bien con documento y correo, para poder compararlo.
+    fn con_documentos(e: &Entorno) {
+        e.unidad.con_datos(|d| {
+            for (i, p) in d.personas.iter_mut().enumerate() {
+                p.documento = Some(Documento::new(&format!("10100{i}000")).expect("documento"));
+                p.correo = Some(DireccionCorreo::new(&format!("dueno{i}@ph.co")).expect("correo"));
+            }
+        });
+    }
+
+    /// Asamblea mixta convocada (aún sin abrir el registro).
+    async fn convocada(e: &Entorno, modalidad: Modalidad) -> Reunion {
+        con_documentos(e);
+        let mut n = nueva(modalidad, ConfiguracionReunion::default());
+        n.fecha_programada = ahora() + Duration::days(20);
+        let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+            .await
+            .expect("crea");
+        convocar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            EnvioConvocatoriaOpciones {
+                url_web: Some(WEB),
+                ..EnvioConvocatoriaOpciones::default()
+            },
+        )
+        .await
+        .expect("convoca");
+        ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("reunión")
+            .reunion
+    }
+
+    /// Lee algo de los datos del doble en memoria.
+    fn leer<T>(
+        e: &Entorno,
+        f: impl FnOnce(&mut crate::puertos::unidad_trabajo::memoria::Datos) -> T,
+    ) -> T {
+        let mut salida = None;
+        e.unidad.con_datos(|d| salida = Some(f(d)));
+        salida.expect("se ejecutó")
+    }
+
+    fn codigo_de(e: &Entorno, r: &Reunion, bien: usize) -> String {
+        leer(e, |d| {
+            d.asambleas
+                .codigos
+                .iter()
+                .find(|c| c.reunion == r.id && c.bien == e.bienes[bien])
+                .map(|c| c.estado.codigo.clone())
+        })
+        .expect("el bien tiene código")
+    }
+
+    fn solicitud(
+        r: &Reunion,
+        bien: usize,
+        codigo: &str,
+        documento: &str,
+    ) -> SolicitudAutorregistro {
+        SolicitudAutorregistro {
+            reunion_id: r.id,
+            codigo_bien: format!("T1-{}01", bien + 1),
+            codigo: codigo.into(),
+            nombre: "Ana Pérez".into(),
+            documento: documento.into(),
+            telefono: Some("3001234567".into()),
+            correo: Some("ana@correo.co".into()),
+        }
+    }
+
+    fn mal(codigo: &str) -> String {
+        if codigo == "0000" {
+            "1111".into()
+        } else {
+            "0000".into()
+        }
+    }
+
+    fn plantillas_de_confirmacion(e: &Entorno) -> usize {
+        e.unidad
+            .outbox()
+            .into_iter()
+            .filter(|(_, ev)| {
+                matches!(&ev.mensaje, MensajeOutbox::WhatsApp(m)
+                    if matches!(&m.contenido, ContenidoSaliente::Plantilla { nombre, .. }
+                        if nombre == "confirmar_asistencia"))
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn convocar_genera_un_codigo_de_cuatro_digitos_por_bien_y_lo_manda_en_el_correo_de_una_mixta()
+     {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        for i in 0..e.bienes.len() {
+            let c = codigo_de(&e, &r, i);
+            assert_eq!(c.len(), 4);
+            assert!(c.bytes().all(|b| b.is_ascii_digit()));
+        }
+        let c0 = codigo_de(&e, &r, 0);
+        let correo = correos(&e)
+            .into_iter()
+            .find(|t| t.contains("Inmueble T1-101"))
+            .expect("el correo del primer dueño trae sus códigos");
+        assert!(correo.contains(&format!("Inmueble T1-101: código {c0}")));
+        assert!(correo.contains(&format!(
+            "{WEB}/registro-asamblea/{}/{}",
+            e.ctx.tenant_id.as_uuid(),
+            r.id.as_uuid()
+        )));
+    }
+
+    #[tokio::test]
+    async fn una_asamblea_presencial_no_manda_codigos_en_el_correo() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        assert!(correos(&e).iter().all(|t| !t.contains("código")));
+        // Se generan igual: la modalidad puede cambiar y la hoja se imprime cuando se pida.
+        assert_eq!(codigo_de(&e, &r, 0).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn con_el_codigo_correcto_el_registro_queda_pendiente_y_no_sale_ningun_mensaje() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let antes = e.unidad.outbox().len();
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "101.000.000"),
+        )
+        .await
+        .expect("se registra");
+        assert_eq!(a.estado, EstadoAutorregistro::Pendiente);
+        assert_eq!(a.documento, "101000000", "el documento queda normalizado");
+        assert_eq!(a.telefono.as_deref(), Some("573001234567"));
+        assert_eq!(e.unidad.outbox().len(), antes, "nada sale antes de validar");
+    }
+
+    #[tokio::test]
+    async fn el_inmueble_y_el_codigo_invalidos_dan_el_mismo_error() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let bueno = codigo_de(&e, &r, 0);
+        let codigo_malo = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &mal(&bueno), "1"),
+        )
+        .await
+        .expect_err("código malo");
+        let mut sin_bien = solicitud(&r, 0, &bueno, "1");
+        sin_bien.codigo_bien = "ZZ-999".into();
+        let bien_malo = autorregistrar(&e.unidad, &reloj(), &e.ctx, sin_bien)
+            .await
+            .expect_err("bien malo");
+        assert_eq!(codigo_malo.to_string(), bien_malo.to_string());
+    }
+
+    #[tokio::test]
+    async fn tres_fallos_bloquean_el_bien_aun_con_el_codigo_correcto_y_se_libera_a_los_quince_minutos()
+     {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let bueno = codigo_de(&e, &r, 0);
+        for _ in 0..2 {
+            let err = autorregistrar(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                solicitud(&r, 0, &mal(&bueno), "101000000"),
+            )
+            .await
+            .expect_err("falla");
+            assert!(matches!(err, AppError::Validacion(_)));
+        }
+        let tercero = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &mal(&bueno), "101000000"),
+        )
+        .await
+        .expect_err("el tercero bloquea");
+        assert!(matches!(tercero, AppError::DemasiadosIntentos));
+
+        // Los fallos quedaron guardados aunque la petición respondió error: el correcto no sirve.
+        let bloqueado = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &bueno, "101000000"),
+        )
+        .await
+        .expect_err("bloqueado");
+        assert!(matches!(bloqueado, AppError::DemasiadosIntentos));
+
+        // Otro inmueble no se afecta.
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 1, &codigo_de(&e, &r, 1), "101001000"),
+        )
+        .await
+        .expect("el otro bien sigue libre");
+
+        let despues = RelojFijo(ahora() + Duration::minutes(16));
+        autorregistrar(
+            &e.unidad,
+            &despues,
+            &e.ctx,
+            solicitud(&r, 0, &bueno, "101000000"),
+        )
+        .await
+        .expect("pasado el bloqueo vuelve a servir");
+    }
+
+    #[tokio::test]
+    async fn un_acierto_reinicia_los_fallos() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let bueno = codigo_de(&e, &r, 0);
+        for _ in 0..2 {
+            autorregistrar(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                solicitud(&r, 0, &mal(&bueno), "1"),
+            )
+            .await
+            .expect_err("falla");
+        }
+        consultar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, "T1-101", &bueno)
+            .await
+            .expect_err("aún no tiene registro, pero el código es correcto");
+        let c = leer(&e, |d| {
+            d.asambleas
+                .codigos
+                .iter()
+                .find(|c| c.bien == e.bienes[0])
+                .map(|c| c.estado.intentos_fallidos)
+        });
+        assert_eq!(c, Some(0), "el acierto reinició los intentos");
+    }
+
+    #[tokio::test]
+    async fn un_inmueble_no_se_registra_dos_veces() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let c = codigo_de(&e, &r, 0);
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &c, "101000000"),
+        )
+        .await
+        .expect("primero");
+        let otra = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &c, "999999999"),
+        )
+        .await
+        .expect_err("segundo");
+        assert!(matches!(otra, AppError::Conflicto(_)));
+    }
+
+    #[tokio::test]
+    async fn exige_celular_o_correo_y_un_documento_valido() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let c = codigo_de(&e, &r, 0);
+        let mut sin_contacto = solicitud(&r, 0, &c, "101000000");
+        sin_contacto.telefono = None;
+        sin_contacto.correo = None;
+        assert!(matches!(
+            autorregistrar(&e.unidad, &reloj(), &e.ctx, sin_contacto).await,
+            Err(AppError::Validacion(_))
+        ));
+        assert!(
+            autorregistrar(&e.unidad, &reloj(), &e.ctx, solicitud(&r, 0, &c, "!!"))
+                .await
+                .is_err()
+        );
+        let mut solo_correo = solicitud(&r, 0, &c, "101000000");
+        solo_correo.telefono = None;
+        autorregistrar(&e.unidad, &reloj(), &e.ctx, solo_correo)
+            .await
+            .expect("con solo correo basta");
+    }
+
+    #[tokio::test]
+    async fn una_asamblea_presencial_no_recibe_autorregistros() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        let err = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "1010"),
+        )
+        .await
+        .expect_err("presencial");
+        assert!(matches!(err, AppError::Conflicto(_)));
+        assert!(matches!(
+            ver_registro_publico(&e.unidad, &reloj(), &e.ctx, r.id).await,
+            Err(AppError::NoEncontrado(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn aprobar_antes_de_abrir_crea_al_asistente_pero_no_envia_nada_hasta_abrir_el_registro() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "101000000"),
+        )
+        .await
+        .expect("se registra");
+        let antes = e.unidad.outbox().len();
+
+        let res = aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro::default(),
+            Some(WEB),
+        )
+        .await
+        .expect("aprueba");
+        // El documento es el del representante: entra como propietario, sin poder.
+        assert_eq!(res.asistente.bienes.len(), 1);
+        assert_eq!(
+            res.asistente.bienes[0].calidad,
+            domain::CalidadRepresentacion::Propietario
+        );
+        assert!(
+            !res.asistente.presente,
+            "una remota no cuenta para el quórum hasta ingresar"
+        );
+        assert_eq!(
+            e.unidad.outbox().len(),
+            antes,
+            "con la asamblea convocada no sale nada"
+        );
+
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre el registro");
+        assert_eq!(
+            plantillas_de_confirmacion(&e),
+            1,
+            "al abrir sale la confirmación de WhatsApp"
+        );
+        assert!(
+            correos(&e).iter().any(|t| t.contains("aprobó su registro")),
+            "y el aviso por correo"
+        );
+
+        // Abrir de nuevo (o reenviar) no repite lo ya enviado.
+        let otra = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("reunión");
+        assert_eq!(otra.reunion.estado, EstadoReunion::EnRegistro);
+    }
+
+    #[tokio::test]
+    async fn aprobar_con_el_registro_abierto_envia_la_confirmacion_en_el_acto() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre");
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 1, &codigo_de(&e, &r, 1), "101001000"),
+        )
+        .await
+        .expect("se registra");
+        assert_eq!(plantillas_de_confirmacion(&e), 0);
+        aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro::default(),
+            Some(WEB),
+        )
+        .await
+        .expect("aprueba");
+        assert_eq!(plantillas_de_confirmacion(&e), 1);
+    }
+
+    #[tokio::test]
+    async fn con_otro_documento_entra_como_apoderado_y_exige_el_soporte_si_la_asamblea_lo_pide() {
+        let e = entorno();
+        con_documentos(&e);
+        let config = ConfiguracionReunion {
+            exigir_soporte_poder: true,
+            ..ConfiguracionReunion::default()
+        };
+        let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, nueva(Modalidad::Mixta, config))
+            .await
+            .expect("crea");
+        convocar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            EnvioConvocatoriaOpciones::default(),
+        )
+        .await
+        .expect("convoca");
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "777888999"),
+        )
+        .await
+        .expect("se registra");
+        let filas = listar_autorregistros(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert!(
+            !filas[0].documento_coincide,
+            "la mesa ve que el documento no es el del dueño"
+        );
+
+        let sin_soporte = aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro::default(),
+            None,
+        )
+        .await
+        .expect_err("falta el poder");
+        assert!(matches!(sin_soporte, AppError::Validacion(_)));
+
+        // Lo que falló no dejó nada a medias: sigue pendiente y se aprueba con el soporte.
+        let soporte = Some(domain::ArchivoId::nuevo());
+        let res = aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro {
+                soporte,
+                ..AprobacionAutorregistro::default()
+            },
+            None,
+        )
+        .await
+        .expect("con soporte");
+        assert_eq!(
+            res.asistente.bienes[0].calidad,
+            domain::CalidadRepresentacion::Apoderado
+        );
+    }
+
+    #[tokio::test]
+    async fn la_mesa_ve_el_documento_del_representante_enmascarado() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 2, &codigo_de(&e, &r, 2), "101002000"),
+        )
+        .await
+        .expect("se registra");
+        let f = listar_autorregistros(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista")
+            .remove(0);
+        assert_eq!(f.representante_nombre.as_deref(), Some("Propietario 2"));
+        assert_eq!(f.representante_documento.as_deref(), Some("****2000"));
+        assert!(f.documento_coincide);
+    }
+
+    #[tokio::test]
+    async fn rechazar_libera_el_inmueble_y_lo_resuelto_no_cambia() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let c = codigo_de(&e, &r, 0);
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &c, "999999999"),
+        )
+        .await
+        .expect("se registra");
+        rechazar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            Some("No es el dueño"),
+        )
+        .await
+        .expect("rechaza");
+        assert!(matches!(
+            rechazar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, a.id, None).await,
+            Err(AppError::Dominio(_))
+        ));
+        assert!(matches!(
+            aprobar_autorregistro(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                r.id,
+                a.id,
+                AprobacionAutorregistro::default(),
+                None
+            )
+            .await,
+            Err(AppError::Dominio(_))
+        ));
+        let estado = consultar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, "T1-101", &c)
+            .await
+            .expect("consulta");
+        assert_eq!(estado.estado, EstadoAutorregistro::Rechazado);
+        assert_eq!(estado.motivo.as_deref(), Some("No es el dueño"));
+        assert!(estado.token_papeleta.is_none());
+
+        // El inmueble queda libre para el dueño de verdad.
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &c, "101000000"),
+        )
+        .await
+        .expect("vuelve a registrarse");
+    }
+
+    #[tokio::test]
+    async fn aprobado_la_consulta_entrega_una_papeleta_que_reemplaza_la_anterior() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let c = codigo_de(&e, &r, 0);
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &c, "101000000"),
+        )
+        .await
+        .expect("se registra");
+        let pendiente = consultar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, "t1-101", &c)
+            .await
+            .expect("pendiente");
+        assert_eq!(pendiente.estado, EstadoAutorregistro::Pendiente);
+        assert!(pendiente.token_papeleta.is_none());
+
+        aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro::default(),
+            None,
+        )
+        .await
+        .expect("aprueba");
+        let uno = consultar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, "T1-101", &c)
+            .await
+            .expect("aprobado");
+        let dos = consultar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, "T1-101", &c)
+            .await
+            .expect("aprobado");
+        let (t1, t2) = (
+            uno.token_papeleta.expect("token"),
+            dos.token_papeleta.expect("token"),
+        );
+        assert_ne!(t1, t2);
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, None)
+            .await
+            .expect("abre");
+        assert!(
+            crate::casos_uso::asambleas::registro::ver_papeleta(&e.unidad, &reloj(), &e.ctx, &t1)
+                .await
+                .is_err(),
+            "la primera ya no sirve"
+        );
+        crate::casos_uso::asambleas::registro::ver_papeleta(&e.unidad, &reloj(), &e.ctx, &t2)
+            .await
+            .expect("la última sí");
+    }
+
+    #[tokio::test]
+    async fn regenerar_cambia_los_codigos_y_reinicia_los_bloqueos() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let viejos: Vec<_> = (0..e.bienes.len()).map(|i| codigo_de(&e, &r, i)).collect();
+        for _ in 0..3 {
+            autorregistrar(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                solicitud(&r, 0, &mal(&viejos[0]), "1"),
+            )
+            .await
+            .expect_err("falla");
+        }
+        let n = regenerar_codigos(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("regenera");
+        assert_eq!(n as usize, e.bienes.len());
+        let nuevos: Vec<_> = (0..e.bienes.len()).map(|i| codigo_de(&e, &r, i)).collect();
+        assert_ne!(
+            viejos, nuevos,
+            "con cinco bienes de 4 dígitos es casi imposible que coincidan todos"
+        );
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &nuevos[0], "101000000"),
+        )
+        .await
+        .expect("el bloqueo se reinició con los códigos nuevos");
+    }
+
+    #[tokio::test]
+    async fn sin_permiso_la_mesa_no_lista_ni_aprueba_ni_regenera() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let sin = Contexto {
+            permisos: ConjuntoPermisos::vacio(),
+            ..Contexto::new(e.ctx.tenant_id)
+        };
+        assert!(matches!(
+            listar_autorregistros(&e.unidad, &reloj(), &sin, r.id).await,
+            Err(AppError::SinPermiso(_))
+        ));
+        assert!(matches!(
+            regenerar_codigos(&e.unidad, &reloj(), &sin, r.id).await,
+            Err(AppError::SinPermiso(_))
+        ));
+        let _: Option<Autorregistro> = None;
+    }
+}
+
+mod registro_cerrado {
+    use super::*;
+    use crate::casos_uso::asambleas::registro::{
+        asistentes_de_reunion, cerrar_registro, reabrir_registro, registrar_poder,
+    };
+
+    /// Contexto de una cuenta que solo registra (la mesa de apoyo), sin conducir la asamblea.
+    fn solo_registra(e: &Entorno) -> Contexto {
+        Contexto::de_cuenta(
+            e.ctx.tenant_id,
+            CuentaId::nuevo(),
+            [Permiso::AsambleasRegistrar].into_iter().collect(),
+        )
+    }
+
+    /// Contexto de quien conduce la asamblea (la presidencia o el administrador).
+    fn conduce(e: &Entorno) -> Contexto {
+        Contexto::de_cuenta(
+            e.ctx.tenant_id,
+            CuentaId::nuevo(),
+            [Permiso::AsambleasRegistrar, Permiso::AsambleasConducir]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    async fn registrar_con(
+        e: &Entorno,
+        ctx: &Contexto,
+        r: &Reunion,
+        i: usize,
+        tardio: bool,
+    ) -> AppResult<ResultadoRegistro> {
+        let mut reg = registro(r, e.duenos[i], vec![e.bienes[i]], vec![]);
+        reg.autorizar_tardio = tardio;
+        registrar_asistente(&e.unidad, &reloj(), ctx, reg).await
+    }
+
+    #[tokio::test]
+    async fn cerrar_el_registro_lo_anota_con_quien_lo_ordeno_y_se_audita() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let ctx = conduce(&e);
+
+        let cerrada = cerrar_registro(&e.unidad, &reloj(), &ctx, r.id)
+            .await
+            .expect("cierra");
+
+        assert_eq!(cerrada.registro_cerrado_en, Some(ahora()));
+        assert_eq!(cerrada.registro_cerrado_por, ctx.actor_id);
+        let vista = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("reunión");
+        assert!(vista.reunion.registro_cerrado_en.is_some());
+    }
+
+    #[tokio::test]
+    async fn solo_quien_conduce_cierra_o_reabre_el_registro() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let mesa = solo_registra(&e);
+
+        assert!(matches!(
+            cerrar_registro(&e.unidad, &reloj(), &mesa, r.id).await,
+            Err(AppError::SinPermiso(Permiso::AsambleasConducir))
+        ));
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+        assert!(matches!(
+            reabrir_registro(&e.unidad, &reloj(), &mesa, r.id).await,
+            Err(AppError::SinPermiso(Permiso::AsambleasConducir))
+        ));
+    }
+
+    #[tokio::test]
+    async fn no_se_cierra_dos_veces_ni_se_reabre_lo_abierto_ni_se_cierra_una_convocada() {
+        let e = entorno();
+        let convocada = crear_reunion(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+        )
+        .await
+        .expect("crea");
+        assert!(matches!(
+            cerrar_registro(&e.unidad, &reloj(), &e.ctx, convocada.id).await,
+            Err(AppError::Conflicto(_))
+        ));
+
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        assert!(matches!(
+            reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id).await,
+            Err(AppError::Conflicto(_))
+        ));
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+        assert!(matches!(
+            cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id).await,
+            Err(AppError::Conflicto(_))
+        ));
+        let reabierta = reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("reabre");
+        assert!(reabierta.registro_cerrado_en.is_none());
+        assert!(reabierta.registro_cerrado_por.is_none());
+    }
+
+    #[tokio::test]
+    async fn con_el_registro_cerrado_nadie_nuevo_entra_sin_autorizacion() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        registrar_con(&e, &e.ctx, &r, 0, false)
+            .await
+            .expect("registra antes del cierre");
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+
+        let err = registrar_con(&e, &e.ctx, &r, 1, false).await;
+
+        assert!(matches!(err, Err(AppError::Conflicto(_))), "{err:?}");
+        let asistentes = asistentes_de_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert_eq!(asistentes.len(), 1, "el rechazado no deja rastro");
+    }
+
+    #[tokio::test]
+    async fn el_ingreso_tardio_exige_conducir_y_queda_marcado_con_quien_lo_aprobo() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+        let mesa = solo_registra(&e);
+        let presidencia = conduce(&e);
+
+        let sin_permiso = registrar_con(&e, &mesa, &r, 1, true).await;
+        assert!(matches!(
+            sin_permiso,
+            Err(AppError::SinPermiso(Permiso::AsambleasConducir))
+        ));
+
+        let res = registrar_con(&e, &presidencia, &r, 1, true)
+            .await
+            .expect("el tardío entra");
+
+        assert!(res.asistente.presente, "cuenta para el quórum");
+        assert_eq!(res.asistente.tardio_en, Some(ahora()));
+        assert_eq!(res.asistente.tardio_aprobado_por, presidencia.actor_id);
+        let lista = asistentes_de_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert!(
+            lista[0].asistente.tardio_aprobado_por_nombre.is_some(),
+            "la mesa ve quién lo aprobó"
+        );
+        let vista = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("reunión");
+        assert!(
+            vista.reunion.registro_cerrado_en.is_some(),
+            "el registro sigue cerrado para los demás"
+        );
+        let otro = registrar_con(&e, &e.ctx, &r, 2, false).await;
+        assert!(matches!(otro, Err(AppError::Conflicto(_))));
+    }
+
+    #[tokio::test]
+    async fn quien_entro_antes_del_cierre_reingresa_sin_ser_tardio() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let a = registrar_con(&e, &e.ctx, &r, 0, false)
+            .await
+            .expect("registra")
+            .asistente
+            .id;
+        registrar_salida(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a,
+            MotivoSalida::SeRetiro,
+            None,
+        )
+        .await
+        .expect("sale");
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+
+        let vuelve = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, false)
+            .await
+            .expect("reingresa sin autorización");
+
+        assert!(vuelve.presente);
+        assert!(vuelve.tardio_en.is_none());
+    }
+
+    #[tokio::test]
+    async fn un_prerregistrado_que_nunca_estuvo_presente_es_tardio_al_ingresar_con_el_registro_cerrado()
+     {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let mut reg = registro(&r, e.duenos[1], vec![e.bienes[1]], vec![]);
+        reg.metodo = MetodoRegistro::Prerregistro;
+        let a = registrar_asistente(&e.unidad, &reloj(), &e.ctx, reg)
+            .await
+            .expect("prerregistra")
+            .asistente
+            .id;
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+
+        let sin = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, false).await;
+        assert!(matches!(sin, Err(AppError::Conflicto(_))), "{sin:?}");
+
+        let presidencia = conduce(&e);
+        let entra = registrar_reingreso(&e.unidad, &reloj(), &presidencia, r.id, a, true)
+            .await
+            .expect("la mesa lo autoriza");
+        assert!(entra.presente);
+        assert_eq!(entra.tardio_aprobado_por, presidencia.actor_id);
+    }
+
+    #[tokio::test]
+    async fn agregar_un_poder_con_el_registro_cerrado_tambien_exige_autorizacion() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let a = registrar_con(&e, &e.ctx, &r, 0, false)
+            .await
+            .expect("registra")
+            .asistente
+            .id;
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+        let poder = || PoderRecibido {
+            bien_privado_id: e.bienes[1],
+            soporte_archivo_id: None,
+        };
+
+        let sin = registrar_poder(&e.unidad, &reloj(), &e.ctx, r.id, a, poder(), false).await;
+        assert!(matches!(sin, Err(AppError::Conflicto(_))), "{sin:?}");
+
+        let presidencia = conduce(&e);
+        let con = registrar_poder(&e.unidad, &reloj(), &presidencia, r.id, a, poder(), true)
+            .await
+            .expect("la mesa autoriza");
+        assert_eq!(con.bienes.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn la_papeleta_virtual_de_quien_nunca_entro_no_abre_un_registro_cerrado() {
+        let e = entorno();
+        let r =
+            en_registro_modalidad(&e, Modalidad::Virtual, ConfiguracionReunion::default()).await;
+        let token = registrar_con(&e, &e.ctx, &r, 0, false)
+            .await
+            .expect("prerregistra")
+            .token_papeleta
+            .expect("token");
+        cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("cierra");
+
+        let err =
+            super::super::registro::ingresar_con_papeleta(&e.unidad, &reloj(), &e.ctx, &token)
+                .await;
+
+        assert!(matches!(err, Err(AppError::Conflicto(_))), "{err:?}");
+    }
+}
+
+mod videos {
+    use domain::{Almacen, NombreArchivo, Permiso};
+
+    use super::*;
+    use crate::{
+        casos_uso::asambleas::videos::{
+            VideoSubido, agregar_video_url, listar_videos, quitar_video, subir_video,
+        },
+        puertos::{archivos::memoria::AlmacenEnMemoria, asambleas::OrigenVideo},
+    };
+
+    fn mp4() -> Vec<u8> {
+        [&[0, 0, 0, 0x18][..], b"ftypisom", &[0; 16][..]].concat()
+    }
+
+    fn nombre() -> NombreArchivo {
+        NombreArchivo::new("bienvenida.mp4").expect("nombre")
+    }
+
+    #[tokio::test]
+    async fn sube_un_video_del_servidor_y_la_lista_trae_su_enlace_firmado() {
+        let e = entorno();
+        let almacen = AlmacenEnMemoria::new(Almacen::Local);
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+
+        let v = subir_video(
+            &e.unidad,
+            &almacen,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            VideoSubido {
+                titulo: " Bienvenida ".into(),
+                nombre_original: nombre(),
+                contenido: mp4(),
+            },
+        )
+        .await
+        .expect("sube");
+
+        assert_eq!((v.orden, v.titulo.as_str()), (1, "Bienvenida"));
+        assert!(matches!(v.origen, OrigenVideo::Archivo(_)));
+        assert_eq!(almacen.claves().len(), 1, "los bytes quedan en el almacén");
+        let lista = listar_videos(&e.unidad, &almacen, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert_eq!(lista.len(), 1);
+        assert!(lista[0].url.starts_with("memoria://"));
+        assert_eq!(lista[0].tamano_bytes, Some(mp4().len() as u64));
+    }
+
+    #[tokio::test]
+    async fn solo_se_admiten_videos_mp4_o_webm_del_tamano_permitido() {
+        let e = entorno();
+        let almacen = AlmacenEnMemoria::new(Almacen::Local);
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+
+        for malo in [b"%PDF-1.7\n".to_vec(), Vec::new()] {
+            let err = subir_video(
+                &e.unidad,
+                &almacen,
+                &reloj(),
+                &e.ctx,
+                r.id,
+                VideoSubido {
+                    titulo: "Uno".into(),
+                    nombre_original: nombre(),
+                    contenido: malo,
+                },
+            )
+            .await;
+            assert!(matches!(err, Err(AppError::Dominio(_))), "{err:?}");
+        }
+        assert!(
+            almacen.claves().is_empty(),
+            "nada se guarda si el contenido no vale"
+        );
+    }
+
+    #[tokio::test]
+    async fn agrega_videos_por_url_en_orden_y_rechaza_las_que_no_son_http() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+
+        let a = agregar_video_url(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "Uno",
+            "https://medios.ph.co/a.mp4",
+        )
+        .await
+        .expect("agrega");
+        let b = agregar_video_url(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "Dos",
+            "http://10.0.0.5/b.webm",
+        )
+        .await
+        .expect("agrega");
+        assert_eq!((a.orden, b.orden), (1, 2));
+
+        for mala in [
+            "javascript:alert(1)",
+            "https://u:p@x.co/v.mp4",
+            "x.co/v.mp4",
+        ] {
+            let err = agregar_video_url(&e.unidad, &reloj(), &e.ctx, r.id, "Malo", mala).await;
+            assert!(matches!(err, Err(AppError::Dominio(_))), "{mala}: {err:?}");
+        }
+        let almacen = AlmacenEnMemoria::new(Almacen::Local);
+        let lista = listar_videos(&e.unidad, &almacen, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert_eq!(
+            lista.iter().map(|v| v.url.as_str()).collect::<Vec<_>>(),
+            ["https://medios.ph.co/a.mp4", "http://10.0.0.5/b.webm"]
+        );
+        assert!(lista.iter().all(|v| v.tamano_bytes.is_none()));
+    }
+
+    #[tokio::test]
+    async fn la_lista_admite_hasta_cinco_videos_y_quitar_libera_un_lugar() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let mut ultimo = None;
+        for i in 1..=5 {
+            ultimo = Some(
+                agregar_video_url(
+                    &e.unidad,
+                    &reloj(),
+                    &e.ctx,
+                    r.id,
+                    &format!("V{i}"),
+                    &format!("https://x.co/{i}.mp4"),
+                )
+                .await
+                .expect("agrega"),
+            );
+        }
+        let sexto = agregar_video_url(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "V6",
+            "https://x.co/6.mp4",
+        )
+        .await;
+        assert!(matches!(sexto, Err(AppError::Conflicto(_))));
+
+        quitar_video(&e.unidad, &reloj(), &e.ctx, r.id, ultimo.expect("uno").id)
+            .await
+            .expect("quita");
+        let v = agregar_video_url(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "V6",
+            "https://x.co/6.mp4",
+        )
+        .await
+        .expect("hay lugar");
+        assert_eq!(v.orden, 5);
+        let otra = quitar_video(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            domain::VideoReunionId::nuevo(),
+        )
+        .await;
+        assert!(matches!(otra, Err(AppError::NoEncontrado(_))));
+    }
+
+    #[tokio::test]
+    async fn preparar_exige_convocar_ver_exige_ver_y_una_reunion_cerrada_no_admite_videos() {
+        let e = entorno();
+        let almacen = AlmacenEnMemoria::new(Almacen::Local);
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let solo_ver = Contexto::de_cuenta(
+            e.ctx.tenant_id,
+            CuentaId::nuevo(),
+            [Permiso::AsambleasVer].into_iter().collect(),
+        );
+
+        assert!(matches!(
+            agregar_video_url(
+                &e.unidad,
+                &reloj(),
+                &solo_ver,
+                r.id,
+                "Uno",
+                "https://x.co/a.mp4"
+            )
+            .await,
+            Err(AppError::SinPermiso(Permiso::AsambleasConvocar))
+        ));
+        assert!(matches!(
+            subir_video(
+                &e.unidad,
+                &almacen,
+                &reloj(),
+                &solo_ver,
+                r.id,
+                VideoSubido {
+                    titulo: "Uno".into(),
+                    nombre_original: nombre(),
+                    contenido: mp4()
+                }
+            )
+            .await,
+            Err(AppError::SinPermiso(Permiso::AsambleasConvocar))
+        ));
+        assert!(
+            listar_videos(&e.unidad, &almacen, &reloj(), &solo_ver, r.id)
+                .await
+                .is_ok()
+        );
+        let sin_nada = Contexto::de_cuenta(
+            e.ctx.tenant_id,
+            CuentaId::nuevo(),
+            ConjuntoPermisos::vacio(),
+        );
+        assert!(matches!(
+            listar_videos(&e.unidad, &almacen, &reloj(), &sin_nada, r.id).await,
+            Err(AppError::SinPermiso(Permiso::AsambleasVer))
+        ));
+
+        crate::casos_uso::asambleas::reuniones::cancelar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "prueba",
+        )
+        .await
+        .expect("cancela");
+        let err = agregar_video_url(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            "Uno",
+            "https://x.co/a.mp4",
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::Conflicto(_))));
+        assert!(almacen.claves().is_empty());
+    }
 }

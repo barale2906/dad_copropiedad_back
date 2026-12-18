@@ -159,6 +159,8 @@ where
         configuracion: nueva.configuracion,
         convocada_en: None,
         registro_abierto_en: None,
+        registro_cerrado_en: None,
+        registro_cerrado_por: None,
         instalada_en: None,
         cerrada_en: None,
         cancelada_en: None,
@@ -693,6 +695,9 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
         ));
     }
     tx.insertar_padron(id, &bienes).await?;
+    if !escrita {
+        super::autorregistro::generar_codigos_en(tx, id, &bienes).await?;
+    }
 
     let ficha = tx
         .ficha()
@@ -711,6 +716,12 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
         sin_contacto: u32::try_from(sin_representante).unwrap_or(u32::MAX),
     };
     let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
+    // Los códigos de registro viajan en el correo solo de las asambleas remotas y mixtas.
+    let codigos = if matches!(r.modalidad, Modalidad::Virtual | Modalidad::Mixta) {
+        super::autorregistro::codigos_por_representante(tx, id).await?
+    } else {
+        Vec::new()
+    };
     for persona_id in representantes {
         let Some(persona) = tx.persona(persona_id).await? else {
             continue;
@@ -756,7 +767,24 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
             .await?;
             asistente = Some(a.id);
         }
-        let enviados = enviar_convocatoria(tx, ctx, &r, &aviso, &persona, asistente, envio).await?;
+        let suyos = codigos
+            .iter()
+            .find(|g| g.representante == Some(persona_id))
+            .map(|g| g.bienes.as_slice())
+            .unwrap_or_default();
+        let enviados = enviar_convocatoria(
+            tx,
+            ctx,
+            &r,
+            &aviso,
+            Destinatario {
+                persona: &persona,
+                asistente,
+                codigos: suyos,
+            },
+            envio,
+        )
+        .await?;
         resultado.sumar(enviados);
     }
 
@@ -832,16 +860,29 @@ struct Enviados {
     correo: bool,
 }
 
+/// A quién se le envía la convocatoria y con qué datos propios.
+struct Destinatario<'a> {
+    persona: &'a Persona,
+    /// Su asistente, si ya existe (lleva el botón «Confirmar» de WhatsApp).
+    asistente: Option<domain::AsistenteId>,
+    /// Código de cada bien que representa y su código de registro (asambleas virtuales o mixtas).
+    codigos: &'a [(String, String)],
+}
+
 /// Envía la convocatoria a un representante y deja la constancia de cada canal.
 async fn enviar_convocatoria<T: TxAsambleas>(
     tx: &mut T,
     ctx: &Contexto,
     r: &Reunion,
     aviso: &Aviso,
-    persona: &Persona,
-    asistente: Option<domain::AsistenteId>,
+    destino: Destinatario<'_>,
     envio: EnvioConvocatoriaOpciones<'_>,
 ) -> AppResult<Enviados> {
+    let Destinatario {
+        persona,
+        asistente,
+        codigos,
+    } = destino;
     let mut enviados = Enviados {
         whatsapp: false,
         correo: false,
@@ -895,6 +936,9 @@ async fn enviar_convocatoria<T: TxAsambleas>(
                 ctx.tenant_id.as_uuid()
             ));
         }
+        if !codigos.is_empty() {
+            texto.push_str(&texto_codigos(codigos, envio.url_web, ctx, r));
+        }
         let evento = EventoSaliente {
             prioridad: PrioridadSalida::Recordatorio,
             mensaje: MensajeOutbox::Correo(CorreoSaliente {
@@ -916,6 +960,28 @@ async fn enviar_convocatoria<T: TxAsambleas>(
         enviados.correo = true;
     }
     Ok(enviados)
+}
+
+/// Párrafo del correo con el código de registro de cada bien y la página donde usarlo.
+fn texto_codigos(
+    codigos: &[(String, String)],
+    url_web: Option<&str>,
+    ctx: &Contexto,
+    r: &Reunion,
+) -> String {
+    let mut t = String::from(
+        "\nSi va a asistir de forma virtual, regístrese con el código de cada inmueble (es personal: no lo comparta):\n",
+    );
+    for (bien, codigo) in codigos {
+        t.push_str(&format!("  Inmueble {bien}: código {codigo}\n"));
+    }
+    if let Some(web) = url_web {
+        t.push_str(&format!(
+            "Página de registro: {}\nLa mesa validará su registro antes de la asamblea.\n",
+            super::autorregistro::enlace_registro(web, ctx.tenant_id, r.id)
+        ));
+    }
+    t
 }
 
 /// Vuelve a enviar la convocatoria a los representantes del padrón (el mismo que se fijó al
@@ -973,11 +1039,34 @@ where
         reunion: r.clone(),
     };
     let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
+    // Los códigos de registro viajan en el correo solo de las asambleas remotas y mixtas.
+    let codigos = if matches!(r.modalidad, Modalidad::Virtual | Modalidad::Mixta) {
+        super::autorregistro::codigos_por_representante(&mut tx, id).await?
+    } else {
+        Vec::new()
+    };
     for persona_id in representantes {
         let Some(persona) = tx.persona(persona_id).await? else {
             continue;
         };
-        let enviados = enviar_convocatoria(&mut tx, ctx, &r, &aviso, &persona, None, envio).await?;
+        let suyos = codigos
+            .iter()
+            .find(|g| g.representante == Some(persona_id))
+            .map(|g| g.bienes.as_slice())
+            .unwrap_or_default();
+        let enviados = enviar_convocatoria(
+            &mut tx,
+            ctx,
+            &r,
+            &aviso,
+            Destinatario {
+                persona: &persona,
+                asistente: None,
+                codigos: suyos,
+            },
+            envio,
+        )
+        .await?;
         resultado.sumar(enviados);
     }
     let detalle = DetalleAuditoria::vacio()
@@ -1136,7 +1225,9 @@ where
     Ok(recibo)
 }
 
-/// Abre el registro del día (la mesa empieza a registrar y el quórum corre en vivo).
+/// Abre el registro del día (la mesa empieza a registrar y el quórum corre en vivo). Con él sale
+/// lo que estaba esperando: la confirmación de WhatsApp de quienes ya tienen celular y el aviso
+/// por correo de los autorregistros aprobados (`url_web` es la dirección pública de la web).
 ///
 /// # Errors
 ///
@@ -1147,6 +1238,7 @@ pub async fn abrir_registro<U>(
     reloj: &impl Reloj,
     ctx: &Contexto,
     id: ReunionId,
+    url_web: Option<&str>,
 ) -> AppResult<Reunion>
 where
     U: UnidadDeTrabajo,
@@ -1163,6 +1255,10 @@ where
     transicionar(&mut r, EstadoReunion::EnRegistro, reloj.ahora())?;
     tx.actualizar_reunion(&r).await?;
     auditar_transicion(&mut tx, &r).await?;
+    // Lo que esperaba al registro abierto: confirmaciones de WhatsApp y avisos de los registros
+    // ya aprobados.
+    super::autorregistro::enviar_pendientes_al_abrir(&mut tx, ctx, &r, url_web, reloj.ahora())
+        .await?;
     tx.avisar_en_vivo(id).await?;
     tx.confirmar().await?;
     Ok(r)
@@ -1389,6 +1485,8 @@ where
         reunion_origen_id: Some(origen),
         convocada_en: None,
         registro_abierto_en: None,
+        registro_cerrado_en: None,
+        registro_cerrado_por: None,
         instalada_en: None,
         cerrada_en: None,
         cancelada_en: None,

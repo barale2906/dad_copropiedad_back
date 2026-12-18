@@ -20,6 +20,8 @@
 //!   credencial (como el enlace firmado de una descarga); no hay sesión.
 //! - [`ReciboConvocatoria`]: el enlace personal del correo de la convocatoria (cabecera
 //!   `X-Recibo`); sin sesión, el token es la credencial.
+//! - [`EnCopropiedadPublica`]: la copropiedad de la ruta sin credencial (página pública de
+//!   registro de asambleas remotas: el código del inmueble va en el cuerpo).
 //! - [`EnlaceDirectorioPublico`]: el directorio público de la PH para los grupos de WhatsApp
 //!   (cabecera `X-Enlace-Directorio`); tampoco hay sesión.
 //! - [`PantallaLobby`]: la pantalla de publicidad del lobby de la PH (cabecera `X-Pantalla`).
@@ -349,6 +351,25 @@ impl FromRequestParts<AppState> for ReciboConvocatoria {
         Ok(Self {
             ctx: Contexto::new(tenant).con_request_id(request_id(parts)),
             token: token_de_cabecera(parts, CABECERA_RECIBO)?,
+        })
+    }
+}
+
+/// Contexto de una petición pública de una copropiedad (sin sesión ni token): la copropiedad de
+/// la ruta. Lo que la persona escribe en el cuerpo —el código del inmueble— es la credencial y
+/// lo verifica el caso de uso.
+#[derive(Debug, Clone)]
+pub struct EnCopropiedadPublica {
+    pub ctx: Contexto,
+}
+
+impl FromRequestParts<AppState> for EnCopropiedadPublica {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let tenant = tenant_de_ruta(parts, state).await?;
+        Ok(Self {
+            ctx: Contexto::new(tenant).con_request_id(request_id(parts)),
         })
     }
 }

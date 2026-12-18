@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE codigos_registro SET intentos_fallidos = $3, bloqueado_hasta = $4\n             WHERE reunion_id = $1 AND bien_privado_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "650ed99daa1f517ba02dbc3fdcda01fbd94b10e47ca73f368a4cc8a08ce014d8"
+}

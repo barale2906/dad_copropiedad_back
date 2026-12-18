@@ -30439,7 +30439,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Abre el registro, instala (exige quórum), suspende, reanuda, cierra (cierra las preguntas\nabiertas y envía el resumen por WhatsApp) o cancela.",
+        "summary": "Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra\nquien la mesa autoriza como tardío) o lo reabre, instala (exige quórum), suspende, reanuda,\ncierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.",
         "operationId": "asambleas_transicionar",
         "parameters": [
           {
@@ -30495,7 +30495,7 @@
             }
           },
           "403": {
-            "description": "Abrir registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Abrir, cerrar y reabrir el registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31066,7 +31066,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31086,7 +31086,7 @@
             }
           },
           "409": {
-            "description": "Bien en otro asistente, cargo prohibido o máximo de poderes (`conflicto`)",
+            "description": "Bien en otro asistente, cargo prohibido, máximo de poderes o registro cerrado sin autorizar el ingreso tardío (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31150,6 +31150,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "autorizar_tardio",
+            "in": "query",
+            "description": "`true` para abrir el registro un momento y marcar al asistente como tardío (exige\n`asambleas.conducir`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -31184,7 +31193,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31204,7 +31213,7 @@
             }
           },
           "409": {
-            "description": "Bien ocupado, cargo prohibido o máximo (`conflicto`)",
+            "description": "Bien ocupado, cargo prohibido, máximo o registro cerrado sin autorizar el ingreso tardío (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31292,7 +31301,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31366,6 +31375,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "autorizar_tardio",
+            "in": "query",
+            "description": "`true` para abrir el registro un momento y marcar al asistente como tardío (exige\n`asambleas.conducir`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -31390,7 +31408,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31410,7 +31428,7 @@
             }
           },
           "409": {
-            "description": "Ya estaba presente (`conflicto`)",
+            "description": "Ya estaba presente, o el registro está cerrado y no se autorizó el ingreso tardío (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31498,7 +31516,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31606,7 +31624,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31697,7 +31715,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31795,7 +31813,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34200,6 +34218,1118 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/registro-publico": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "La asamblea de la página pública de registro (la de remotas y mixtas).",
+        "operationId": "asambleas_ver_registro_publico",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asamblea",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FichaRegistroRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, es presencial o sigue en borrador (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Demasiadas peticiones desde esta IP (`demasiadas_peticiones`, cabecera `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistro": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "La persona se registra con el código de su inmueble. Queda **pendiente** hasta que la mesa lo\nvalide y no recibe ningún mensaje antes. Tres fallos seguidos con el código de un inmueble lo\nbloquean 15 minutos.",
+        "operationId": "asambleas_autorregistrar_asistente",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutorregistroPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registro recibido, pendiente de la mesa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutorregistroRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La asamblea no recibe registros por este medio o el inmueble ya tiene uno (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Inmueble o código no válidos (mismo mensaje para ambos) o faltan datos (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inmueble bloqueado por tres fallos (`demasiados_intentos`) o demasiadas peticiones desde esta IP (`demasiadas_peticiones`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistro/estado": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Consulta el estado del registro de un inmueble con su código. Si la mesa ya lo aprobó entrega\nla papeleta virtual con la que la persona entra a la asamblea y vota.",
+        "operationId": "asambleas_consultar_autorregistro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsultaRegistroPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Estado del registro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoRegistroRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El inmueble no tiene registro (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Inmueble o código no válidos (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inmueble bloqueado por tres fallos (`demasiados_intentos`) o demasiadas peticiones desde esta IP (`demasiadas_peticiones`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistros": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Autorregistros de la asamblea, los más recientes primero.",
+        "operationId": "asambleas_listar_autorregistros",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autorregistros",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FilaAutorregistroRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistros/{autorregistro_id}/aprobar": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Aprueba el autorregistro y crea al asistente. Con la asamblea abierta le sale la confirmación\nde WhatsApp; con ella todavía convocada no sale nada hasta abrir el registro.",
+        "operationId": "asambleas_aprobar_autorregistro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "autorregistro_id",
+            "in": "path",
+            "description": "Autorregistro",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AprobacionAutorregistroPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Asistente creado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya resuelto, el bien lo representa otro asistente o el apoderado supera los límites (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Falta el soporte del poder (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistros/{autorregistro_id}/rechazar": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Rechaza el autorregistro: el inmueble queda libre para otro registro.",
+        "operationId": "asambleas_rechazar_autorregistro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "autorregistro_id",
+            "in": "path",
+            "description": "Autorregistro",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RechazoAutorregistroPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Rechazado"
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya estaba resuelto (`conflicto_estado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/codigos-registro/hoja": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Hoja de códigos de registro (PDF): una tarjeta por propietario para recortar y entregar a\nquien no tiene correo.",
+        "operationId": "asambleas_hoja_codigos_registro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La reunión aún no tiene códigos: se generan al convocar (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/codigos-registro/regenerar": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Vuelve a generar todos los códigos de la asamblea (p. ej. si se filtraron): los anteriores\ndejan de valer, así que hay que reenviar la convocatoria o reimprimir la hoja.",
+        "operationId": "asambleas_regenerar_codigos_registro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Códigos regenerados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodigosRegeneradosRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La reunión no está convocada ni en registro (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/videos": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Videos de la proyección, en el orden de reproducción.",
+        "operationId": "asambleas_listar_videos_proyeccion",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Videos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VideoRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.ver` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Sube un video MP4 o WebM al servidor (hasta 24 MB) y lo agrega al final de la lista. El tipo\nse verifica por el contenido.",
+        "operationId": "asambleas_subir_video_proyeccion",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "titulo",
+            "in": "query",
+            "description": "Título para la lista.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "Bienvenida a la asamblea"
+          },
+          {
+            "name": "nombre",
+            "in": "query",
+            "description": "Nombre original del archivo.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "bienvenida.mp4"
+          }
+        ],
+        "requestBody": {
+          "description": "Contenido del video",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Video agregado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La asamblea ya terminó o la lista está llena (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No es MP4 ni WebM, está vacío o es muy grande (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/videos/url": {
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Agrega al final de la lista un video que está en una URL definida (p. ej. de su propio\nservidor). No se admiten servicios de terceros incrustados: la pantalla lo reproduce con su\npropio reproductor.",
+        "operationId": "asambleas_agregar_video_proyeccion_url",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoUrlPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Video agregado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La asamblea ya terminó o la lista está llena (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "URL no válida (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/videos/{video_id}": {
+      "delete": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Quita un video de la lista.",
+        "operationId": "asambleas_quitar_video_proyeccion",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "video_id",
+            "in": "path",
+            "description": "Video",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado"
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/api/v1/copropiedades/{copropiedad_id}/visitas": {
@@ -59667,6 +60797,8 @@
         "description": "Acción sobre la reunión.",
         "enum": [
           "abrir_registro",
+          "cerrar_registro",
+          "reabrir_registro",
           "instalar",
           "suspender",
           "reanudar",
@@ -60781,6 +61913,24 @@
           }
         }
       },
+      "AprobacionAutorregistroPeticion": {
+        "type": "object",
+        "description": "Aprobación de un autorregistro.",
+        "properties": {
+          "soporte_archivo_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Foto o PDF del poder subido con `POST /archivos`; obligatorio si el documento escrito no\nes el del representante y la asamblea exige el soporte."
+          },
+          "autorizar_tardio": {
+            "type": "boolean",
+            "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
+          }
+        }
+      },
       "AprobacionPresupuestoPeticion": {
         "type": "object",
         "description": "Aprobación de un presupuesto por la asamblea.",
@@ -61341,6 +62491,21 @@
               "null"
             ],
             "description": "Último acuse de la plantilla de confirmación (`failed` = «no llegó: entregue rótulo»)."
+          },
+          "tardio_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Cuándo se registró con el registro ya cerrado (asistente tardío); `null` si no lo es."
+          },
+          "tardio_aprobado_por": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre de quien aprobó el ingreso tardío."
           }
         }
       },
@@ -61605,6 +62770,71 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "AutorregistroPeticion": {
+        "type": "object",
+        "description": "Lo que la persona escribe para registrarse.",
+        "required": [
+          "codigo_bien",
+          "codigo",
+          "nombre",
+          "documento"
+        ],
+        "properties": {
+          "codigo_bien": {
+            "type": "string",
+            "description": "Código del inmueble, como figura en la convocatoria.",
+            "example": "T1-1101"
+          },
+          "codigo": {
+            "type": "string",
+            "description": "Código de registro que recibió con la convocatoria.",
+            "example": "1025"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "documento": {
+            "type": "string",
+            "example": "1010123456"
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Celular (10 dígitos o con indicativo). Con el correo, al menos uno de los dos.",
+            "example": "3001234567"
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AutorregistroRespuesta": {
+        "type": "object",
+        "description": "Lo que se devuelve al registrarse: solo el estado, nunca los datos de otros.",
+        "required": [
+          "estado",
+          "codigo_bien",
+          "creado_en"
+        ],
+        "properties": {
+          "estado": {
+            "$ref": "#/components/schemas/EstadoAutorregistro"
+          },
+          "codigo_bien": {
+            "type": "string",
+            "description": "Inmueble al que quedó asociado el registro."
+          },
+          "creado_en": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -64451,6 +65681,21 @@
           }
         }
       },
+      "CodigosRegeneradosRespuesta": {
+        "type": "object",
+        "description": "Cuántos códigos se generaron.",
+        "required": [
+          "bienes"
+        ],
+        "properties": {
+          "bienes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bienes a los que se les generó un código nuevo.",
+            "minimum": 0
+          }
+        }
+      },
       "CoeficienteRespuesta": {
         "type": "object",
         "description": "Coeficiente de un bien privado en un cuadro.",
@@ -65650,6 +66895,24 @@
             ],
             "format": "date-time",
             "description": "Solo en correo: cuándo la persona confirmó con el enlace del correo que recibió la\nconvocatoria; `null` si todavía no (o si el correo salió sin enlace)."
+          }
+        }
+      },
+      "ConsultaRegistroPeticion": {
+        "type": "object",
+        "description": "Inmueble y código para consultar el estado de un registro.",
+        "required": [
+          "codigo_bien",
+          "codigo"
+        ],
+        "properties": {
+          "codigo_bien": {
+            "type": "string",
+            "example": "T1-1101"
+          },
+          "codigo": {
+            "type": "string",
+            "example": "1025"
           }
         }
       },
@@ -70065,6 +71328,15 @@
           }
         }
       },
+      "EstadoAutorregistro": {
+        "type": "string",
+        "description": "Estado del autorregistro de un asistente remoto: `pendiente` (la mesa aún no lo valida), `aprobado` o `rechazado`.",
+        "enum": [
+          "pendiente",
+          "aprobado",
+          "rechazado"
+        ]
+      },
       "EstadoCambioCenso": {
         "type": "string",
         "description": "Estado de una propuesta de cambio del censo.",
@@ -70776,6 +72048,32 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "EstadoRegistroRespuesta": {
+        "type": "object",
+        "description": "Estado del registro de un inmueble.",
+        "required": [
+          "estado"
+        ],
+        "properties": {
+          "estado": {
+            "$ref": "#/components/schemas/EstadoAutorregistro"
+          },
+          "motivo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Motivo con que la mesa lo rechazó."
+          },
+          "token_papeleta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Papeleta virtual para entrar y votar, solo cuando está aprobado. Cada consulta entrega una\nnueva y deja sin efecto la anterior."
           }
         }
       },
@@ -72564,6 +73862,54 @@
           }
         }
       },
+      "FichaRegistroRespuesta": {
+        "type": "object",
+        "description": "Lo que la página de registro muestra de la asamblea.",
+        "required": [
+          "copropiedad",
+          "titulo",
+          "tipo",
+          "modalidad",
+          "fecha_programada",
+          "acepta_registro"
+        ],
+        "properties": {
+          "copropiedad": {
+            "type": "string",
+            "description": "Copropiedad que convoca."
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoReunion"
+          },
+          "modalidad": {
+            "$ref": "#/components/schemas/Modalidad"
+          },
+          "fecha_programada": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lugar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enlace_video": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Enlace de la reunión virtual, si la hay."
+          },
+          "acepta_registro": {
+            "type": "boolean",
+            "description": "Si todavía se puede enviar un registro (la asamblea está convocada o con registro abierto)."
+          }
+        }
+      },
       "FichaRespuesta": {
         "type": "object",
         "description": "Ficha completa: datos, cargos y advertencias legales.",
@@ -72647,6 +73993,88 @@
           },
           "whatsapp_confirmado": {
             "type": "boolean"
+          }
+        }
+      },
+      "FilaAutorregistroRespuesta": {
+        "type": "object",
+        "description": "Autorregistro con lo que la mesa necesita para validarlo.",
+        "required": [
+          "id",
+          "estado",
+          "codigo_bien",
+          "nombre",
+          "documento",
+          "creado_en",
+          "documento_coincide"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoAutorregistro"
+          },
+          "codigo_bien": {
+            "type": "string",
+            "description": "Inmueble."
+          },
+          "nombre": {
+            "type": "string",
+            "description": "Nombre que escribió quien se registró (dato personal)."
+          },
+          "documento": {
+            "type": "string",
+            "description": "Documento que escribió (dato personal)."
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "creado_en": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resuelto_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "motivo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Motivo con que se rechazó."
+          },
+          "representante_nombre": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Representante del inmueble en el padrón, para compararlo."
+          },
+          "representante_documento": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Documento del representante, solo sus cuatro últimos caracteres."
+          },
+          "documento_coincide": {
+            "type": "boolean",
+            "description": "El documento escrito es el del representante: entra como propietario. Si no, como\napoderado y la mesa debe tener el poder."
           }
         }
       },
@@ -82159,6 +83587,14 @@
                   ],
                   "format": "date-time"
                 },
+                "registro_cerrado_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Desde cuándo el registro está cerrado por orden de quien preside (`null` = abierto). Con\nel registro cerrado solo entra quien la mesa autoriza (asistente tardío)."
+                },
                 "instalada_en": {
                   "type": [
                     "string",
@@ -86214,6 +87650,20 @@
           }
         }
       },
+      "RechazoAutorregistroPeticion": {
+        "type": "object",
+        "description": "Rechazo de un autorregistro.",
+        "properties": {
+          "motivo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué se rechaza (opcional; lo ve quien consulte el estado).",
+            "example": "El documento no corresponde al propietario"
+          }
+        }
+      },
       "RechazoDocumentoPeticion": {
         "type": "object",
         "description": "Motivo de un rechazo.",
@@ -86741,6 +88191,10 @@
                 "type": "null"
               }
             ]
+          },
+          "autorizar_tardio": {
+            "type": "boolean",
+            "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
           }
         }
       },
@@ -88410,6 +89864,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "registro_cerrado_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Desde cuándo el registro está cerrado por orden de quien preside (`null` = abierto). Con\nel registro cerrado solo entra quien la mesa autoriza (asistente tardío)."
           },
           "instalada_en": {
             "type": [
@@ -90560,7 +92022,9 @@
           "image/heic",
           "text/csv",
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          "application/xml"
+          "application/xml",
+          "video/mp4",
+          "video/webm"
         ]
       },
       "TipoArchivoActivo": {
@@ -92194,6 +93658,68 @@
           "creada_en": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "VideoRespuesta": {
+        "type": "object",
+        "description": "Video de la lista de reproducción.",
+        "required": [
+          "id",
+          "orden",
+          "titulo",
+          "origen",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orden": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Posición en la lista (desde 1).",
+            "minimum": 0
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "origen": {
+            "type": "string",
+            "description": "`archivo` (guardado en el servidor) o `url` (definida por la entidad)."
+          },
+          "url": {
+            "type": "string",
+            "description": "Desde dónde se reproduce: la URL definida o el enlace firmado del archivo (vence en una\nhora; la pantalla lo descarga completo al abrirse)."
+          },
+          "tamano_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tamaño del archivo del servidor; `null` en un video por URL.",
+            "minimum": 0
+          }
+        }
+      },
+      "VideoUrlPeticion": {
+        "type": "object",
+        "description": "Video definido por URL.",
+        "required": [
+          "titulo",
+          "url"
+        ],
+        "properties": {
+          "titulo": {
+            "type": "string",
+            "example": "Cómo votar desde el celular"
+          },
+          "url": {
+            "type": "string",
+            "description": "`http` o `https`, sin usuario ni contraseña, de hasta 500 caracteres.",
+            "example": "https://medios.mi-ph.co/como-votar.mp4"
           }
         }
       },

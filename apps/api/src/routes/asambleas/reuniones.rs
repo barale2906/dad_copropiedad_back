@@ -4,6 +4,7 @@
 use application::{
     casos_uso::asambleas::{
         quorum::{foto_manual, quorum_actual, tablero_en_vivo},
+        registro::{cerrar_registro, reabrir_registro},
         reuniones::{
             self as uc, CambiosReunion, DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion,
             ResultadoConvocatoria,
@@ -647,6 +648,10 @@ pub async fn segunda_convocatoria(
 #[serde(rename_all = "snake_case")]
 pub enum AccionReunion {
     AbrirRegistro,
+    /// Por orden de quien preside: nadie nuevo entra salvo con la autorización de la mesa.
+    CerrarRegistro,
+    /// Vuelve a recibir asistentes sin autorización individual.
+    ReabrirRegistro,
     Instalar,
     Suspender,
     Reanudar,
@@ -662,8 +667,9 @@ pub struct TransicionPeticion {
     pub motivo: Option<String>,
 }
 
-/// Abre el registro, instala (exige quórum), suspende, reanuda, cierra (cierra las preguntas
-/// abiertas y envía el resumen por WhatsApp) o cancela.
+/// Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra
+/// quien la mesa autoriza como tardío) o lo reabre, instala (exige quórum), suspende, reanuda,
+/// cierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.
 #[utoipa::path(
     post,
     path = "/asambleas/{reunion_id}/transiciones",
@@ -674,7 +680,7 @@ pub struct TransicionPeticion {
     responses(
         (status = OK, description = "Reunión actualizada", body = ReunionRespuesta),
         (status = CONFLICT, description = "Transición inválida (`conflicto_estado`) o sin quórum (`conflicto`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Abrir registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Abrir, cerrar y reabrir el registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn transicionar(
@@ -686,7 +692,11 @@ pub async fn transicionar(
     let id = ruta.1;
     let (u, c, id) = (&state.unidad, &en.ctx, ReunionId::from_uuid(id));
     let r = match p.accion {
-        AccionReunion::AbrirRegistro => uc::abrir_registro(u, &RelojSistema, c, id).await?,
+        AccionReunion::AbrirRegistro => {
+            uc::abrir_registro(u, &RelojSistema, c, id, state.url_web.as_deref()).await?
+        }
+        AccionReunion::CerrarRegistro => cerrar_registro(u, &RelojSistema, c, id).await?,
+        AccionReunion::ReabrirRegistro => reabrir_registro(u, &RelojSistema, c, id).await?,
         AccionReunion::Instalar => uc::instalar(u, &RelojSistema, c, id).await?,
         AccionReunion::Suspender => uc::suspender_o_reanudar(u, &RelojSistema, c, id, true).await?,
         AccionReunion::Reanudar => uc::suspender_o_reanudar(u, &RelojSistema, c, id, false).await?,

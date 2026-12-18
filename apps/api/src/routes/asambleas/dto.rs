@@ -113,6 +113,9 @@ pub struct ReunionRespuesta {
     pub reunion_origen_id: Option<Uuid>,
     pub configuracion: ConfiguracionAsambleaDto,
     pub convocada_en: Option<DateTime<Utc>>,
+    /// Desde cuándo el registro está cerrado por orden de quien preside (`null` = abierto). Con
+    /// el registro cerrado solo entra quien la mesa autoriza (asistente tardío).
+    pub registro_cerrado_en: Option<DateTime<Utc>>,
     pub instalada_en: Option<DateTime<Utc>>,
     pub cerrada_en: Option<DateTime<Utc>>,
     pub motivo_cancelacion: Option<String>,
@@ -139,6 +142,7 @@ impl From<Reunion> for ReunionRespuesta {
             reunion_origen_id: r.reunion_origen_id.map(domain::ReunionId::as_uuid),
             configuracion: r.configuracion.into(),
             convocada_en: r.convocada_en,
+            registro_cerrado_en: r.registro_cerrado_en,
             instalada_en: r.instalada_en,
             cerrada_en: r.cerrada_en,
             motivo_cancelacion: r.motivo_cancelacion,
@@ -367,6 +371,10 @@ pub struct AsistenteRespuesta {
     pub bienes: Vec<BienAsistenteRespuesta>,
     /// Último acuse de la plantilla de confirmación (`failed` = «no llegó: entregue rótulo»).
     pub entrega_confirmacion: Option<String>,
+    /// Cuándo se registró con el registro ya cerrado (asistente tardío); `null` si no lo es.
+    pub tardio_en: Option<DateTime<Utc>>,
+    /// Nombre de quien aprobó el ingreso tardío.
+    pub tardio_aprobado_por: Option<String>,
 }
 
 impl AsistenteRespuesta {
@@ -382,6 +390,8 @@ impl AsistenteRespuesta {
             rotulo: a.rotulo.map(String::from),
             bienes: a.bienes.into_iter().map(Into::into).collect(),
             entrega_confirmacion: entrega,
+            tardio_en: a.tardio_en,
+            tardio_aprobado_por: a.tardio_aprobado_por_nombre,
         }
     }
 }

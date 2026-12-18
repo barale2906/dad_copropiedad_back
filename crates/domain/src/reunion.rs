@@ -280,6 +280,43 @@ enum_texto!(TipoDocumentoReunion {
     Otro => "otro",
 });
 
+/// Cantidad máxima de videos en la lista de reproducción de la proyección de una asamblea: son
+/// cortos y se repiten en bucle, más no aportan.
+pub const MAX_VIDEOS_PROYECCION: usize = 5;
+
+/// Valida la URL de un video de la proyección: `http` o `https`, con servidor, sin espacios, sin
+/// usuario ni contraseña y de hasta 500 caracteres. Devuelve la URL tal cual (sin espacios en los
+/// bordes).
+///
+/// # Errors
+///
+/// [`DominioError::DatoInvalido`] si no cumple.
+pub fn validar_url_video(url: &str) -> Result<String, DominioError> {
+    const CAMPO: &str = "url";
+    let url = url.trim();
+    let invalido = |regla| DominioError::DatoInvalido {
+        campo: CAMPO,
+        regla,
+    };
+    if url.chars().count() > 500 {
+        return Err(invalido("admite hasta 500 caracteres"));
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalido("no puede llevar espacios"));
+    }
+    let resto = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| invalido("debe empezar por http:// o https://"))?;
+    let servidor = resto.split(['/', '?', '#']).next().unwrap_or_default();
+    if servidor.is_empty() || servidor.contains('@') {
+        return Err(invalido(
+            "debe indicar el servidor, sin usuario ni contraseña",
+        ));
+    }
+    Ok(url.to_owned())
+}
+
 /// Días calendario que la ley pide entre la convocatoria y una reunión ordinaria (art. 39).
 /// Es **informativo**: el sistema no impide convocar con menos (la administración responde por
 /// la convocatoria); queda en la auditoría cuántos días hubo.
@@ -542,6 +579,29 @@ mod tests {
                 .transicionar(EstadoPunto::EnCurso)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn la_url_de_un_video_exige_http_servidor_y_nada_de_credenciales() {
+        assert_eq!(
+            validar_url_video("  https://medios.ph.co/bienvenida.mp4 "),
+            Ok("https://medios.ph.co/bienvenida.mp4".to_owned())
+        );
+        assert!(validar_url_video("http://192.168.1.10:8080/v.webm?x=1").is_ok());
+        for mala in [
+            "ftp://x.co/v.mp4",
+            "javascript:alert(1)",
+            "https://",
+            "https:///v.mp4",
+            "https://usuario:clave@x.co/v.mp4",
+            "https://x.co/un video.mp4",
+            "//x.co/v.mp4",
+            "",
+        ] {
+            assert!(validar_url_video(mala).is_err(), "{mala}");
+        }
+        let larga = format!("https://x.co/{}", "a".repeat(500));
+        assert!(validar_url_video(&larga).is_err());
     }
 
     #[test]
