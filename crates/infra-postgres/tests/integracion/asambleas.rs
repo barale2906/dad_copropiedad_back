@@ -15,7 +15,10 @@ use application::{
         },
         lineas::{crear_linea, guardar_tarifa, listar_lineas},
         quorum::tablero_en_vivo,
-        registro::{PersonaAsistente, PoderRecibido, RegistroAsistente, registrar_asistente},
+        registro::{
+            PersonaAsistente, PoderRecibido, RegistroAsistente, asistentes_de_reunion,
+            listar_poderes, registrar_asistente, registrar_poder,
+        },
         reportes::{costo_whatsapp, reporte_asistencia},
         reuniones::{
             EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, constancias_convocatoria,
@@ -196,6 +199,7 @@ async fn registrar(
                 .map(|j| PoderRecibido {
                     bien_privado_id: p.bienes[*j],
                     soporte_archivo_id: None,
+                    soporte_aparte: false,
                 })
                 .collect(),
             rotulo: None,
@@ -261,6 +265,60 @@ async fn contar(duenio: &PgPool, sql: &str, id: Uuid) -> i64 {
         .fetch_one(duenio)
         .await
         .expect("conteo")
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_soporte_aparte_se_guarda_y_la_mesa_lista_primero_al_ultimo_registrado(duenio: PgPool) {
+    linea(&duenio, "PNID-1").await;
+    let p = ph(&duenio, 3, Decimal::new(20, 2), 301).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = en_registro(&u, &p).await;
+    let primero = registrar(&u, &p, &r, 0, &[]).await;
+    let segundo = registrar(&u, &p, &r, 1, &[]).await;
+
+    let lista = asistentes_de_reunion(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(
+        lista.iter().map(|f| f.asistente.id).collect::<Vec<_>>(),
+        vec![segundo, primero]
+    );
+
+    registrar_poder(
+        &u,
+        &RelojSistema,
+        &p.ctx,
+        r.id,
+        primero,
+        PoderRecibido {
+            bien_privado_id: p.bienes[2],
+            soporte_archivo_id: None,
+            soporte_aparte: true,
+        },
+        false,
+    )
+    .await
+    .expect("poder con soporte aparte");
+
+    let poderes = listar_poderes(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("poderes");
+    assert_eq!(poderes.len(), 1);
+    assert!(poderes[0].soporte_aparte);
+    let lista = asistentes_de_reunion(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(lista[0].asistente.id, primero, "quien suma un bien sube");
+
+    // La BD también rechaza un poder con archivo y soporte aparte a la vez.
+    let ambos = sqlx::query(
+        "UPDATE poderes SET soporte_aparte = TRUE, soporte_archivo_id = gen_random_uuid()
+         WHERE reunion_id = $1",
+    )
+    .bind(r.id.as_uuid())
+    .execute(&duenio)
+    .await;
+    assert!(ambos.is_err());
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]

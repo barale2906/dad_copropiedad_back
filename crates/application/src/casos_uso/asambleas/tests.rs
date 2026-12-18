@@ -4,18 +4,19 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use domain::{
-    BienPrivadoId, Canal, CargoEleccion, ClaveIdempotencia, CodigoBienPrivado, CodigoRotulo,
-    Coeficiente, ConjuntoPermisos, Convocatoria, CuentaId, Decision, DireccionCorreo, EfectoMora,
-    EstadoReunion, MetodoRegistro, Modalidad, Modulo, MotivoSalida, OpcionId, Permiso, PersonaId,
-    Porcentaje, PreguntaId, ReglaMayoria, ReunionId, Telefono, TenantId, TipoBienPrivado,
-    TipoPersona, TipoPregunta, TipoReunion, TipoTitularidad, TipoVoto, TitularidadId,
-    UsoBienPrivado,
+    ArchivoId, BienPrivadoId, Canal, CargoEleccion, ClaveIdempotencia, CodigoBienPrivado,
+    CodigoRotulo, Coeficiente, ConjuntoPermisos, Convocatoria, CuentaId, Decision, DireccionCorreo,
+    EfectoMora, EstadoPoder, EstadoReunion, MetodoRegistro, Modalidad, Modulo, MotivoSalida,
+    OpcionId, Permiso, PersonaId, Porcentaje, PreguntaId, ReglaMayoria, ReunionId, Telefono,
+    TenantId, TipoBienPrivado, TipoPersona, TipoPregunta, TipoReunion, TipoTitularidad, TipoVoto,
+    TitularidadId, UsoBienPrivado,
 };
 use rust_decimal::{Decimal, dec};
 
 use super::{
     registro::{
-        PersonaAsistente, PoderRecibido, RegistroAsistente, ResultadoRegistro, registrar_asistente,
+        FilaMesa, PersonaAsistente, PoderRecibido, RegistroAsistente, ResultadoRegistro,
+        asistentes_de_reunion, listar_poderes, registrar_asistente, registrar_poder,
         registrar_reingreso, registrar_salida, votar_con_papeleta,
     },
     reuniones::{
@@ -198,6 +199,7 @@ fn registro(
             .map(|b| PoderRecibido {
                 bien_privado_id: b,
                 soporte_archivo_id: None,
+                soporte_aparte: false,
             })
             .collect(),
         rotulo: None,
@@ -536,6 +538,116 @@ async fn soporte_del_poder_obligatorio_si_la_asamblea_lo_exige() {
         Err(AppError::Validacion(_))
     ));
     assert!(registrar(&e, &r, 0, &[]).await.is_ok());
+}
+
+#[tokio::test]
+async fn el_soporte_entregado_aparte_cumple_la_exigencia_y_deja_el_poder_pendiente() {
+    let e = entorno();
+    let r = en_registro(
+        &e,
+        ConfiguracionReunion {
+            exigir_soporte_poder: true,
+            ..ConfiguracionReunion::default()
+        },
+    )
+    .await;
+    let mut reg = registro(&r, e.duenos[0], vec![e.bienes[0]], vec![e.bienes[1]]);
+    reg.poderes[0].soporte_aparte = true;
+
+    let res = registrar_asistente(&e.unidad, &reloj(), &e.ctx, reg)
+        .await
+        .expect("el poder con soporte aparte no frena el registro");
+
+    assert_eq!(res.asistente.bienes.len(), 2);
+    let poderes = listar_poderes(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(poderes.len(), 1);
+    assert!(poderes[0].soporte_aparte);
+    assert!(poderes[0].soporte_archivo_id.is_none());
+    assert_eq!(poderes[0].estado, EstadoPoder::Pendiente);
+}
+
+#[tokio::test]
+async fn con_archivo_adjunto_el_soporte_aparte_se_ignora() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let mut reg = registro(&r, e.duenos[0], vec![e.bienes[0]], vec![e.bienes[1]]);
+    reg.poderes[0].soporte_archivo_id = Some(ArchivoId::nuevo());
+    reg.poderes[0].soporte_aparte = true;
+    registrar_asistente(&e.unidad, &reloj(), &e.ctx, reg)
+        .await
+        .expect("registra");
+
+    let poderes = listar_poderes(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("lista");
+
+    assert!(poderes[0].soporte_archivo_id.is_some());
+    assert!(!poderes[0].soporte_aparte, "el archivo manda");
+}
+
+#[tokio::test]
+async fn la_mesa_lista_primero_al_ultimo_que_se_registro_o_sumo_un_bien() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let en = |min: i64| RelojFijo(ahora() + Duration::minutes(min));
+    let nombres = |lista: Vec<FilaMesa>| {
+        lista
+            .into_iter()
+            .map(|f| f.asistente.id)
+            .collect::<Vec<_>>()
+    };
+    let primero = registrar_asistente(
+        &e.unidad,
+        &en(1),
+        &e.ctx,
+        registro(&r, e.duenos[0], vec![e.bienes[0]], vec![]),
+    )
+    .await
+    .expect("registra")
+    .asistente
+    .id;
+    let segundo = registrar_asistente(
+        &e.unidad,
+        &en(2),
+        &e.ctx,
+        registro(&r, e.duenos[1], vec![e.bienes[1]], vec![]),
+    )
+    .await
+    .expect("registra")
+    .asistente
+    .id;
+
+    let lista = asistentes_de_reunion(&e.unidad, &en(3), &e.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(nombres(lista), vec![segundo, primero], "el último, primero");
+
+    registrar_poder(
+        &e.unidad,
+        &en(4),
+        &e.ctx,
+        r.id,
+        primero,
+        PoderRecibido {
+            bien_privado_id: e.bienes[2],
+            soporte_archivo_id: None,
+            soporte_aparte: false,
+        },
+        false,
+    )
+    .await
+    .expect("suma un bien");
+
+    let lista = asistentes_de_reunion(&e.unidad, &en(5), &e.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(
+        nombres(lista),
+        vec![primero, segundo],
+        "quien suma un bien vuelve arriba"
+    );
 }
 
 #[tokio::test]
@@ -1712,12 +1824,20 @@ mod autorregistro {
     }
 
     #[tokio::test]
-    async fn una_asamblea_presencial_no_manda_codigos_en_el_correo() {
+    async fn una_asamblea_presencial_manda_los_codigos_en_el_correo_para_adelantar_el_registro() {
         let e = entorno();
         let r = convocada(&e, Modalidad::Presencial).await;
-        assert!(correos(&e).iter().all(|t| !t.contains("código")));
-        // Se generan igual: la modalidad puede cambiar y la hoja se imprime cuando se pida.
-        assert_eq!(codigo_de(&e, &r, 0).len(), 4);
+        let c0 = codigo_de(&e, &r, 0);
+        let correo = correos(&e)
+            .into_iter()
+            .find(|t| t.contains("Inmueble T1-101"))
+            .expect("el correo del primer dueño trae sus códigos");
+        assert!(correo.contains(&format!("Inmueble T1-101: código {c0}")));
+        assert!(correo.contains("preséntese en la mesa de registro"));
+        assert!(
+            !correo.contains("de forma virtual"),
+            "no le dice que asista virtualmente"
+        );
     }
 
     #[tokio::test]
@@ -1895,23 +2015,259 @@ mod autorregistro {
             .expect("con solo correo basta");
     }
 
-    #[tokio::test]
-    async fn una_asamblea_presencial_no_recibe_autorregistros() {
-        let e = entorno();
-        let r = convocada(&e, Modalidad::Presencial).await;
-        let err = autorregistrar(
+    /// Autorregistro pendiente del bien `i` (el dueño escribe su propio documento).
+    async fn pendiente(e: &Entorno, r: &Reunion, i: usize) -> Autorregistro {
+        autorregistrar(
             &e.unidad,
             &reloj(),
             &e.ctx,
-            solicitud(&r, 0, &codigo_de(&e, &r, 0), "1010"),
+            solicitud(r, i, &codigo_de(e, r, i), &format!("10100{i}000")),
         )
         .await
-        .expect_err("presencial");
-        assert!(matches!(err, AppError::Conflicto(_)));
-        assert!(matches!(
-            ver_registro_publico(&e.unidad, &reloj(), &e.ctx, r.id).await,
-            Err(AppError::NoEncontrado(_))
-        ));
+        .expect("se registra")
+    }
+
+    async fn aprobar_con(
+        e: &Entorno,
+        r: &Reunion,
+        a: &Autorregistro,
+        aprobacion: AprobacionAutorregistro,
+    ) -> AppResult<ResultadoRegistro> {
+        aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            aprobacion,
+            Some(WEB),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn una_presencial_recibe_autorregistros_y_pendiente_no_cuenta_para_el_quorum() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        assert!(
+            ver_registro_publico(&e.unidad, &reloj(), &e.ctx, r.id)
+                .await
+                .expect("la página pública existe")
+                .acepta_registro
+        );
+        let a = pendiente(&e, &r, 0).await;
+        assert_eq!(a.estado, EstadoAutorregistro::Pendiente);
+        assert!(
+            tx_asistentes(&e, r.id).await.is_empty(),
+            "nadie cuenta mientras la mesa no apruebe"
+        );
+    }
+
+    async fn tx_asistentes(e: &Entorno, reunion: ReunionId) -> Vec<FilaMesa> {
+        asistentes_de_reunion(&e.unidad, &reloj(), &e.ctx, reunion)
+            .await
+            .expect("lista")
+    }
+
+    #[tokio::test]
+    async fn en_una_presencial_aprobar_deja_presente_y_cuenta_para_el_quorum_sin_aviso_de_entrada()
+    {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        let a = pendiente(&e, &r, 0).await;
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre el registro");
+        let antes = correos(&e).len();
+
+        let res = aprobar_con(&e, &r, &a, AprobacionAutorregistro::default())
+            .await
+            .expect("aprueba");
+
+        assert!(
+            res.asistente.presente,
+            "la mesa lo aprueba con la persona presente"
+        );
+        assert_eq!(res.asistente.metodo, MetodoRegistro::Mesa);
+        assert_eq!(correos(&e).len(), antes, "no se le manda «entre a votar»");
+        let filas = listar_autorregistros(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert!(
+            filas[0].autorregistro.notificado,
+            "no se reenviará al reabrir"
+        );
+    }
+
+    #[tokio::test]
+    async fn la_busqueda_del_padron_muestra_el_registro_pendiente_del_bien_y_deja_de_mostrarlo_al_aprobarlo()
+     {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        let a = pendiente(&e, &r, 0).await;
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre el registro");
+        let reloj = reloj();
+        let buscar = |texto: &'static str| {
+            crate::casos_uso::asambleas::registro::buscar_en_mesa(
+                &e.unidad, &reloj, &e.ctx, r.id, texto,
+            )
+        };
+
+        let antes = buscar("T1-101").await.expect("busca");
+        let p = antes[0]
+            .autorregistro_pendiente
+            .as_ref()
+            .expect("el bien tiene un registro adelantado esperando");
+        assert_eq!((p.id, p.nombre.as_str()), (a.id, "Ana Pérez"));
+        assert!(
+            buscar("T1-201").await.expect("busca")[0]
+                .autorregistro_pendiente
+                .is_none(),
+            "otro bien no lo tiene"
+        );
+
+        aprobar_con(&e, &r, &a, AprobacionAutorregistro::default())
+            .await
+            .expect("aprueba");
+
+        assert!(
+            buscar("T1-101").await.expect("busca")[0]
+                .autorregistro_pendiente
+                .is_none(),
+            "aprobado ya no está pendiente"
+        );
+    }
+
+    #[tokio::test]
+    async fn en_una_presencial_no_se_aprueba_a_quien_esta_en_la_sala_con_el_registro_sin_abrir() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        let a = pendiente(&e, &r, 0).await;
+
+        let err = aprobar_con(&e, &r, &a, AprobacionAutorregistro::default()).await;
+
+        assert!(matches!(err, Err(AppError::Conflicto(_))), "{err:?}");
+        assert!(tx_asistentes(&e, r.id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn en_una_mixta_la_mesa_elige_si_la_persona_esta_en_la_sala() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let remota = pendiente(&e, &r, 0).await;
+        let en_sala = pendiente(&e, &r, 1).await;
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre el registro");
+
+        let a = aprobar_con(&e, &r, &remota, AprobacionAutorregistro::default())
+            .await
+            .expect("aprueba");
+        let b = aprobar_con(
+            &e,
+            &r,
+            &en_sala,
+            AprobacionAutorregistro {
+                en_sala: true,
+                ..AprobacionAutorregistro::default()
+            },
+        )
+        .await
+        .expect("aprueba");
+
+        assert!(
+            !a.asistente.presente,
+            "quien se conecta entra con su papeleta"
+        );
+        assert!(
+            b.asistente.presente,
+            "quien está en la sala cuenta de una vez"
+        );
+    }
+
+    #[tokio::test]
+    async fn una_virtual_no_tiene_sala() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Virtual).await;
+        let a = pendiente(&e, &r, 0).await;
+        abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, Some(WEB))
+            .await
+            .expect("abre el registro");
+
+        let err = aprobar_con(
+            &e,
+            &r,
+            &a,
+            AprobacionAutorregistro {
+                en_sala: true,
+                ..AprobacionAutorregistro::default()
+            },
+        )
+        .await;
+
+        assert!(matches!(err, Err(AppError::Validacion(_))), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn el_poder_de_un_apoderado_puede_llegar_aparte_al_aprobar_en_la_sala() {
+        let e = entorno();
+        let r = {
+            let mut n = nueva(
+                Modalidad::Presencial,
+                ConfiguracionReunion {
+                    exigir_soporte_poder: true,
+                    ..ConfiguracionReunion::default()
+                },
+            );
+            n.fecha_programada = ahora() + Duration::days(20);
+            con_documentos(&e);
+            let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+                .await
+                .expect("crea");
+            convocar(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                r.id,
+                EnvioConvocatoriaOpciones::default(),
+            )
+            .await
+            .expect("convoca");
+            abrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, None)
+                .await
+                .expect("abre")
+        };
+        // Otro documento: entra como apoderado y la asamblea exige el soporte.
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "999888777"),
+        )
+        .await
+        .expect("se registra");
+
+        let sin = aprobar_con(&e, &r, &a, AprobacionAutorregistro::default()).await;
+        assert!(matches!(sin, Err(AppError::Validacion(_))), "{sin:?}");
+
+        let con = aprobar_con(
+            &e,
+            &r,
+            &a,
+            AprobacionAutorregistro {
+                soporte_aparte: true,
+                ..AprobacionAutorregistro::default()
+            },
+        )
+        .await
+        .expect("el poder llegó aparte");
+        assert!(con.asistente.presente);
+        let poderes = listar_poderes(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("poderes");
+        assert!(poderes[0].soporte_aparte);
     }
 
     #[tokio::test]
@@ -2509,6 +2865,7 @@ mod registro_cerrado {
         let poder = || PoderRecibido {
             bien_privado_id: e.bienes[1],
             soporte_archivo_id: None,
+            soporte_aparte: false,
         };
 
         let sin = registrar_poder(&e.unidad, &reloj(), &e.ctx, r.id, a, poder(), false).await;

@@ -119,6 +119,10 @@ pub struct PoderPeticion {
     pub bien_privado_id: Uuid,
     /// Foto o PDF del poder subido con `POST /archivos` (puede quedar pendiente).
     pub soporte_archivo_id: Option<Uuid>,
+    /// `true` si el soporte se entregó en físico o por WhatsApp: cumple la exigencia de soporte
+    /// sin adjuntar el archivo y el poder queda pendiente de verificar. Con archivo se ignora.
+    #[serde(default)]
+    pub soporte_aparte: bool,
 }
 
 impl From<PoderPeticion> for PoderRecibido {
@@ -126,6 +130,7 @@ impl From<PoderPeticion> for PoderRecibido {
         Self {
             bien_privado_id: BienPrivadoId::from_uuid(p.bien_privado_id),
             soporte_archivo_id: p.soporte_archivo_id.map(ArchivoId::from_uuid),
+            soporte_aparte: p.soporte_aparte,
         }
     }
 }

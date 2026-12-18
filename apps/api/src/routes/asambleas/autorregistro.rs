@@ -1,4 +1,4 @@
-//! Código de registro y autorregistro de asistentes en asambleas remotas y mixtas.
+//! Código de registro y autorregistro de asistentes (presenciales, virtuales y mixtas).
 //!
 //! Sin sesión (el código del inmueble que va en el cuerpo es la credencial): la ficha de la
 //! asamblea, el envío del autorregistro y la consulta de su estado. Con sesión, la mesa lista los
@@ -83,7 +83,7 @@ impl From<FichaRegistroPublico> for FichaRegistroRespuesta {
     }
 }
 
-/// La asamblea de la página pública de registro (la de remotas y mixtas).
+/// La asamblea de la página pública de registro (toda asamblea con registro; no la consulta por escrito).
 #[utoipa::path(
     operation_id = "ver_registro_publico",
     get,
@@ -345,6 +345,15 @@ pub struct AprobacionPeticion {
     /// Foto o PDF del poder subido con `POST /archivos`; obligatorio si el documento escrito no
     /// es el del representante y la asamblea exige el soporte.
     pub soporte_archivo_id: Option<Uuid>,
+    /// `true` si el poder se entregó en físico o por WhatsApp: cumple la exigencia de soporte sin
+    /// archivo y queda pendiente de verificar. Con archivo se ignora.
+    #[serde(default)]
+    pub soporte_aparte: bool,
+    /// `true` si la persona está en la sala: se registra presente y cuenta para el quórum al
+    /// aprobar (exige el registro abierto). En una presencial se asume siempre; en una mixta la
+    /// mesa lo elige; en una virtual se rechaza (`validacion`).
+    #[serde(default)]
+    pub en_sala: bool,
     /// Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta
     /// persona: queda como asistente tardío con el nombre de quien lo aprobó.
     #[serde(default)]
@@ -382,6 +391,8 @@ pub async fn aprobar(
         AutorregistroId::from_uuid(ruta.2),
         AprobacionAutorregistro {
             soporte: p.soporte_archivo_id.map(ArchivoId::from_uuid),
+            soporte_aparte: p.soporte_aparte,
+            en_sala: p.en_sala,
             autorizar_tardio: p.autorizar_tardio,
         },
         state.url_web.as_deref(),

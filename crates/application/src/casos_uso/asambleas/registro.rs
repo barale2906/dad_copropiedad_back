@@ -107,6 +107,9 @@ pub struct PoderRecibido {
     pub bien_privado_id: BienPrivadoId,
     /// Foto o PDF del poder (puede quedar pendiente de verificar sin frenar la fila).
     pub soporte_archivo_id: Option<ArchivoId>,
+    /// El soporte se entregó en físico o por WhatsApp: cumple la exigencia de soporte sin
+    /// adjuntar el archivo y el poder queda pendiente de verificar. Si hay archivo se ignora.
+    pub soporte_aparte: bool,
 }
 
 /// Registro de un asistente.
@@ -454,9 +457,9 @@ async fn agregar_poder<T: TxAsambleas>(
             b.codigo
         )));
     }
-    if config.exigir_soporte_poder && poder.soporte_archivo_id.is_none() {
+    if config.exigir_soporte_poder && poder.soporte_archivo_id.is_none() && !poder.soporte_aparte {
         return Err(AppError::Validacion(format!(
-            "esta asamblea exige el soporte del poder de {}",
+            "esta asamblea exige el soporte del poder de {} (adjúntelo o marque que se entregó aparte)",
             b.codigo
         )));
     }
@@ -493,6 +496,7 @@ async fn agregar_poder<T: TxAsambleas>(
         poderdante: b.representante,
         apoderado: apoderado.id,
         soporte_archivo_id: poder.soporte_archivo_id,
+        soporte_aparte: poder.soporte_aparte && poder.soporte_archivo_id.is_none(),
         estado: EstadoPoder::Pendiente,
         motivo: None,
         registrado_por: ctx.actor_id,
@@ -1045,7 +1049,10 @@ where
     }
     let mut tx = abrir(unidad, reloj, ctx).await?;
     reunion_de(&mut tx, reunion).await?;
-    let asistentes = tx.asistentes(reunion).await?;
+    let mut asistentes = tx.asistentes(reunion).await?;
+    // El último en registrarse (o en sumar un bien) va primero: es a quien la mesa vuelve a
+    // atender. El orden es estable, así que los empates conservan el alfabético.
+    asistentes.sort_by_key(|a| std::cmp::Reverse(a.ultima_actividad_en));
     let ids: Vec<i64> = asistentes
         .iter()
         .filter_map(|a| a.confirmacion_outbox_id)

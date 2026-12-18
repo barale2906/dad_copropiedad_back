@@ -19,11 +19,11 @@ use crate::{
     puertos::{
         RepositorioAsambleas,
         asambleas::{
-            Asistente, AsistenteNuevo, Autorregistro, AutorregistroNuevo, BienDeAsistente,
-            BienPadron, BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
-            ConteoVotos, DetalleVoto, DocumentoReunion, EnvioConvocatoria, FotoQuorum,
-            MensajesLinea, ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden,
-            ReciboRegistrado, Reunion, VideoReunion,
+            Asistente, AsistenteNuevo, Autorregistro, AutorregistroNuevo, AutorregistroPendiente,
+            BienDeAsistente, BienPadron, BienParaPadron, BienPresente, CanalConvocatoria,
+            CoincidenciaMesa, ConteoVotos, DetalleVoto, DocumentoReunion, EnvioConvocatoria,
+            FotoQuorum, MensajesLinea, ParticipacionActa, Poder, PreguntaGuardada, Presencia,
+            PuntoOrden, ReciboRegistrado, Reunion, VideoReunion,
         },
         copropiedades::CargoVigente,
     },
@@ -47,6 +47,7 @@ pub struct VinculoMem {
     pub bien: BienPrivadoId,
     pub calidad: CalidadRepresentacion,
     pub poder: Option<PoderId>,
+    pub desde: DateTime<Utc>,
     pub hasta: Option<DateTime<Utc>>,
 }
 
@@ -159,6 +160,13 @@ impl TransaccionEnMemoria {
             confirmacion_outbox_id: m.outbox,
             registrado_por: m.a.registrado_por,
             creado_en: m.a.creado_en,
+            ultima_actividad_en: self
+                .a()
+                .vinculos
+                .iter()
+                .filter(|v| v.asistente == m.a.id)
+                .map(|v| v.desde)
+                .fold(m.a.creado_en, DateTime::max),
             tardio_en: m.tardio_en,
             tardio_aprobado_por: m.tardio_por,
             tardio_aprobado_por_nombre: m.tardio_por.map(|c| format!("Cuenta {}", c.as_uuid())),
@@ -626,6 +634,19 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
                         v.reunion == reunion && v.bien == b.bien_privado_id && v.hasta.is_none()
                     })
                     .map(|v| v.asistente),
+                autorregistro_pendiente: self
+                    .a()
+                    .autorregistros
+                    .iter()
+                    .find(|a| {
+                        a.reunion_id == reunion
+                            && a.bien_privado_id == b.bien_privado_id
+                            && a.estado == domain::EstadoAutorregistro::Pendiente
+                    })
+                    .map(|a| AutorregistroPendiente {
+                        id: a.id,
+                        nombre: a.nombre.clone(),
+                    }),
             })
             .collect())
     }
@@ -772,7 +793,7 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         bien: BienPrivadoId,
         calidad: CalidadRepresentacion,
         poder: Option<PoderId>,
-        _desde: DateTime<Utc>,
+        desde: DateTime<Utc>,
     ) -> AppResult<()> {
         if self
             .a()
@@ -788,6 +809,7 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             bien,
             calidad,
             poder,
+            desde,
             hasta: None,
         });
         Ok(())

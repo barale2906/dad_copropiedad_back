@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.reunion_id, a.persona_id, p.nombre, a.metodo, a.telefono,\n                      a.linea_whatsapp, a.whatsapp_confirmado_en, a.confirmacion_outbox_id,\n                      a.registrado_por, a.creado_en, a.tardio_en, a.tardio_aprobado_por,\n                      nombre_de_cuenta_de_entidad(a.tardio_aprobado_por) AS tardio_aprobado_por_nombre,\n                      EXISTS (SELECT 1 FROM asistente_presencias x\n                              WHERE x.asistente_id = a.id AND x.salida_en IS NULL) AS \"presente!\",\n                      (SELECT r.codigo FROM rotulos r\n                       WHERE r.asistente_id = a.id AND r.liberado_en IS NULL) AS rotulo\n               FROM asistentes a\n               JOIN personas p ON p.tenant_id = a.tenant_id AND p.id = a.persona_id\n               WHERE ($1::uuid IS NULL OR a.reunion_id = $1)\n                 AND ($2::uuid IS NULL OR a.id = $2)\n                 AND ($3::uuid IS NULL OR a.persona_id = $3)\n                 AND ($4::bytea IS NULL OR a.token_hash = $4)\n                 AND ($5::text IS NULL OR a.telefono = $5)\n                 AND ($6::text IS NULL OR a.id = (SELECT r.asistente_id FROM rotulos r\n                                                  WHERE r.reunion_id = $1 AND r.codigo = $6\n                                                    AND r.liberado_en IS NULL))\n               ORDER BY normalizar(p.nombre), a.id",
+  "query": "SELECT a.id, a.reunion_id, a.persona_id, p.nombre, a.metodo, a.telefono,\n                      a.linea_whatsapp, a.whatsapp_confirmado_en, a.confirmacion_outbox_id,\n                      a.registrado_por, a.creado_en, a.tardio_en, a.tardio_aprobado_por,\n                      GREATEST(a.creado_en,\n                               COALESCE((SELECT max(x.desde) FROM asistente_bienes x\n                                         WHERE x.asistente_id = a.id), a.creado_en))\n                          AS \"ultima_actividad_en!\",\n                      nombre_de_cuenta_de_entidad(a.tardio_aprobado_por) AS tardio_aprobado_por_nombre,\n                      EXISTS (SELECT 1 FROM asistente_presencias x\n                              WHERE x.asistente_id = a.id AND x.salida_en IS NULL) AS \"presente!\",\n                      (SELECT r.codigo FROM rotulos r\n                       WHERE r.asistente_id = a.id AND r.liberado_en IS NULL) AS rotulo\n               FROM asistentes a\n               JOIN personas p ON p.tenant_id = a.tenant_id AND p.id = a.persona_id\n               WHERE ($1::uuid IS NULL OR a.reunion_id = $1)\n                 AND ($2::uuid IS NULL OR a.id = $2)\n                 AND ($3::uuid IS NULL OR a.persona_id = $3)\n                 AND ($4::bytea IS NULL OR a.token_hash = $4)\n                 AND ($5::text IS NULL OR a.telefono = $5)\n                 AND ($6::text IS NULL OR a.id = (SELECT r.asistente_id FROM rotulos r\n                                                  WHERE r.reunion_id = $1 AND r.codigo = $6\n                                                    AND r.liberado_en IS NULL))\n               ORDER BY normalizar(p.nombre), a.id",
   "describe": {
     "columns": [
       {
@@ -148,18 +148,24 @@
       },
       {
         "ordinal": 13,
+        "name": "ultima_actividad_en!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
         "name": "tardio_aprobado_por_nombre",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "presente!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "rotulo",
         "type_info": "Text",
         "origin": "Expression"
@@ -191,8 +197,9 @@
       true,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "6ae46a0ec3ba618ad6baf0ff6e1ea51c72ca6f45d4753cd8d24da0213b47b1cd"
+  "hash": "6fea8bb0b51f89f01f22c72575a75a5a5aaa98880d7a2b5723d396993c875a63"
 }

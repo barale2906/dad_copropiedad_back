@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO poderes (id, tenant_id, reunion_id, bien_privado_id, poderdante_persona_id,\n                 apoderado_persona_id, soporte_archivo_id, soporte_aparte, estado, motivo,\n                 registrado_por, registrado_en)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "35efce0d7432298c30ebf8dc5dbc7efd5ada290595f5f254bf7f7709bc3cbdd8"
+}

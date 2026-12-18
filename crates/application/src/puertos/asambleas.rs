@@ -168,6 +168,16 @@ pub struct CoincidenciaMesa {
     pub otros_bienes: Vec<BienPrivadoId>,
     /// Asistente que ya representa el bien, si lo hay.
     pub asistente_actual: Option<AsistenteId>,
+    /// Registro adelantado del bien que espera a la mesa (para aprobarlo sin salir de la búsqueda).
+    pub autorregistro_pendiente: Option<AutorregistroPendiente>,
+}
+
+/// Autorregistro pendiente de un bien, tal como lo muestra la búsqueda de la mesa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorregistroPendiente {
+    pub id: AutorregistroId,
+    /// Nombre que escribió la persona (dato personal: solo para la mesa).
+    pub nombre: String,
 }
 
 /// Bien que representa un asistente.
@@ -197,6 +207,9 @@ pub struct Asistente {
     pub confirmacion_outbox_id: Option<i64>,
     pub registrado_por: Option<CuentaId>,
     pub creado_en: DateTime<Utc>,
+    /// Última vez que se registró o se le sumó un bien (ordena el listado de la mesa: el más
+    /// reciente primero).
+    pub ultima_actividad_en: DateTime<Utc>,
     /// Cuándo se registró con el registro ya cerrado (asistente tardío); `None` = no lo es.
     pub tardio_en: Option<DateTime<Utc>>,
     /// Cuenta con `asambleas.conducir` que aprobó el registro tardío.
@@ -230,6 +243,9 @@ pub struct Poder {
     pub poderdante: Option<PersonaId>,
     pub apoderado: PersonaId,
     pub soporte_archivo_id: Option<ArchivoId>,
+    /// El soporte se entregó en físico o por WhatsApp y no está adjunto (excluyente con
+    /// `soporte_archivo_id`): la mesa lo verifica aparte.
+    pub soporte_aparte: bool,
     pub estado: EstadoPoder,
     pub motivo: Option<String>,
     pub registrado_por: Option<CuentaId>,

@@ -34225,7 +34225,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "La asamblea de la página pública de registro (la de remotas y mixtas).",
+        "summary": "La asamblea de la página pública de registro (toda asamblea con registro; no la consulta por escrito).",
         "operationId": "asambleas_ver_registro_publico",
         "parameters": [
           {
@@ -61925,6 +61925,14 @@
             "format": "uuid",
             "description": "Foto o PDF del poder subido con `POST /archivos`; obligatorio si el documento escrito no\nes el del representante y la asamblea exige el soporte."
           },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el poder se entregó en físico o por WhatsApp: cumple la exigencia de soporte sin\narchivo y queda pendiente de verificar. Con archivo se ignora."
+          },
+          "en_sala": {
+            "type": "boolean",
+            "description": "`true` si la persona está en la sala: se registra presente y cuenta para el quórum al\naprobar (exige el registro abierto). En una presencial se asume siempre; en una mixta la\nmesa lo elige; en una virtual se rechaza (`validacion`)."
+          },
           "autorizar_tardio": {
             "type": "boolean",
             "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
@@ -65790,6 +65798,21 @@
             ],
             "format": "uuid",
             "description": "Asistente que ya representa el bien."
+          },
+          "autorregistro_pendiente_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Autorregistro pendiente del bien: la mesa lo aprueba con\n`POST …/autorregistros/{id}/aprobar` sin salir de la búsqueda."
+          },
+          "autorregistro_pendiente_nombre": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre que escribió quien adelantó el registro (dato personal; solo para la mesa)."
           }
         }
       },
@@ -85761,6 +85784,10 @@
             ],
             "format": "uuid",
             "description": "Foto o PDF del poder subido con `POST /archivos` (puede quedar pendiente)."
+          },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el soporte se entregó en físico o por WhatsApp: cumple la exigencia de soporte\nsin adjuntar el archivo y el poder queda pendiente de verificar. Con archivo se ignora."
           }
         }
       },
@@ -85771,6 +85798,7 @@
           "id",
           "bien_privado_id",
           "apoderado_persona_id",
+          "soporte_aparte",
           "estado",
           "registrado_en"
         ],
@@ -85800,6 +85828,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el soporte se entregó en físico o por WhatsApp y no está adjunto."
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoPoder",

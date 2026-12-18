@@ -716,8 +716,8 @@ pub(crate) async fn convocar_en<T: TxAsambleas>(
         sin_contacto: u32::try_from(sin_representante).unwrap_or(u32::MAX),
     };
     let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
-    // Los códigos de registro viajan en el correo solo de las asambleas remotas y mixtas.
-    let codigos = if matches!(r.modalidad, Modalidad::Virtual | Modalidad::Mixta) {
+    // Los códigos de registro viajan en el correo de toda asamblea con registro (no la escrita).
+    let codigos = if !escrita {
         super::autorregistro::codigos_por_representante(tx, id).await?
     } else {
         Vec::new()
@@ -969,16 +969,24 @@ fn texto_codigos(
     ctx: &Contexto,
     r: &Reunion,
 ) -> String {
-    let mut t = String::from(
-        "\nSi va a asistir de forma virtual, regístrese con el código de cada inmueble (es personal: no lo comparta):\n",
-    );
+    let intro = if r.modalidad == Modalidad::Presencial {
+        "\nPuede adelantar su registro con el código de cada inmueble (es personal: no lo comparta):\n"
+    } else {
+        "\nSi va a asistir de forma virtual, regístrese con el código de cada inmueble (es personal: no lo comparta):\n"
+    };
+    let mut t = String::from(intro);
     for (bien, codigo) in codigos {
         t.push_str(&format!("  Inmueble {bien}: código {codigo}\n"));
     }
     if let Some(web) = url_web {
         t.push_str(&format!(
-            "Página de registro: {}\nLa mesa validará su registro antes de la asamblea.\n",
-            super::autorregistro::enlace_registro(web, ctx.tenant_id, r.id)
+            "Página de registro: {}\n{}\n",
+            super::autorregistro::enlace_registro(web, ctx.tenant_id, r.id),
+            if r.modalidad == Modalidad::Presencial {
+                "El día de la asamblea preséntese en la mesa de registro: la mesa valida su registro y cuenta para el quórum desde ese momento."
+            } else {
+                "La mesa validará su registro antes de la asamblea."
+            }
         ));
     }
     t
@@ -1039,8 +1047,8 @@ where
         reunion: r.clone(),
     };
     let aviso = Aviso::nuevo(&r, &ficha.nombre, tz);
-    // Los códigos de registro viajan en el correo solo de las asambleas remotas y mixtas.
-    let codigos = if matches!(r.modalidad, Modalidad::Virtual | Modalidad::Mixta) {
+    // Los códigos de registro viajan en el correo de toda asamblea con registro (no la escrita).
+    let codigos = if r.modalidad != Modalidad::Escrita {
         super::autorregistro::codigos_por_representante(&mut tx, id).await?
     } else {
         Vec::new()

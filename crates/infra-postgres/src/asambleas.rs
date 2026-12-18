@@ -10,11 +10,12 @@ use application::{
         RepositorioAsambleas, RepositorioLineasWhatsapp,
         asambleas::{
             AcuseEntrega, AsistenciaTelefono, Asistente, AsistenteNuevo, Autorregistro,
-            AutorregistroNuevo, BienDeAsistente, BienPadron, BienParaPadron, BienPresente,
-            CanalConvocatoria, CoincidenciaMesa, ConfiguracionReunion, ConteoVotos, DetalleVoto,
-            DirectorioAsambleas, DocumentoReunion, EnvioConvocatoria, EstadoLinea, FotoQuorum,
-            LineaWhatsapp, MensajesLinea, OrigenVideo, ParticipacionActa, Poder, PreguntaGuardada,
-            Presencia, PuntoOrden, ReciboRegistrado, Reunion, TarifaWhatsapp, VideoReunion,
+            AutorregistroNuevo, AutorregistroPendiente, BienDeAsistente, BienPadron,
+            BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
+            ConfiguracionReunion, ConteoVotos, DetalleVoto, DirectorioAsambleas, DocumentoReunion,
+            EnvioConvocatoria, EstadoLinea, FotoQuorum, LineaWhatsapp, MensajesLinea, OrigenVideo,
+            ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden, ReciboRegistrado,
+            Reunion, TarifaWhatsapp, VideoReunion,
         },
     },
 };
@@ -271,6 +272,7 @@ struct FilaAsistente {
     confirmacion_outbox_id: Option<i64>,
     registrado_por: Option<Uuid>,
     creado_en: DateTime<Utc>,
+    ultima_actividad_en: DateTime<Utc>,
     tardio_en: Option<DateTime<Utc>>,
     tardio_aprobado_por: Option<Uuid>,
     tardio_aprobado_por_nombre: Option<String>,
@@ -296,6 +298,10 @@ impl TransaccionPg {
             r#"SELECT a.id, a.reunion_id, a.persona_id, p.nombre, a.metodo, a.telefono,
                       a.linea_whatsapp, a.whatsapp_confirmado_en, a.confirmacion_outbox_id,
                       a.registrado_por, a.creado_en, a.tardio_en, a.tardio_aprobado_por,
+                      GREATEST(a.creado_en,
+                               COALESCE((SELECT max(x.desde) FROM asistente_bienes x
+                                         WHERE x.asistente_id = a.id), a.creado_en))
+                          AS "ultima_actividad_en!",
                       nombre_de_cuenta_de_entidad(a.tardio_aprobado_por) AS tardio_aprobado_por_nombre,
                       EXISTS (SELECT 1 FROM asistente_presencias x
                               WHERE x.asistente_id = a.id AND x.salida_en IS NULL) AS "presente!",
@@ -355,6 +361,7 @@ impl TransaccionPg {
                     confirmacion_outbox_id: a.confirmacion_outbox_id,
                     registrado_por: a.registrado_por.map(CuentaId::from_uuid),
                     creado_en: a.creado_en,
+                    ultima_actividad_en: a.ultima_actividad_en,
                     tardio_en: a.tardio_en,
                     tardio_aprobado_por: a.tardio_aprobado_por.map(CuentaId::from_uuid),
                     tardio_aprobado_por_nombre: a.tardio_aprobado_por_nombre,
@@ -1244,7 +1251,8 @@ impl RepositorioAsambleas for TransaccionPg {
         let filas = sqlx::query!(
             r#"SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,
                       p.nombre AS "nombre?", p.telefono AS "telefono?",
-                      (m.bien_privado_id IS NOT NULL) AS "moroso!", ab.asistente_id AS "asistente_id?"
+                      (m.bien_privado_id IS NOT NULL) AS "moroso!", ab.asistente_id AS "asistente_id?",
+                      ar.id AS "autorregistro_id?", ar.nombre AS "autorregistro_nombre?"
                FROM padron_reunion pr
                JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id
                LEFT JOIN personas p ON p.tenant_id = pr.tenant_id AND p.id = pr.representante_persona_id
@@ -1253,6 +1261,9 @@ impl RepositorioAsambleas for TransaccionPg {
                LEFT JOIN asistente_bienes ab ON ab.reunion_id = pr.reunion_id
                                             AND ab.bien_privado_id = pr.bien_privado_id
                                             AND ab.hasta IS NULL
+               LEFT JOIN autorregistros_asamblea ar ON ar.reunion_id = pr.reunion_id
+                                                   AND ar.bien_privado_id = pr.bien_privado_id
+                                                   AND ar.estado = 'pendiente'
                WHERE pr.reunion_id = $1
                  AND (normalizar(b.codigo) LIKE normalizar($2) ESCAPE '\' OR p.documento = $3)
                ORDER BY clave_natural(b.codigo), pr.bien_privado_id
@@ -1300,6 +1311,12 @@ impl RepositorioAsambleas for TransaccionPg {
                     representante_nombre: f.nombre,
                     representante_telefono: f.telefono,
                     asistente_actual: f.asistente_id.map(AsistenteId::from_uuid),
+                    autorregistro_pendiente: f.autorregistro_id.zip(f.autorregistro_nombre).map(
+                        |(id, nombre)| AutorregistroPendiente {
+                            id: AutorregistroId::from_uuid(id),
+                            nombre,
+                        },
+                    ),
                 })
             })
             .collect()
@@ -1531,9 +1548,9 @@ impl RepositorioAsambleas for TransaccionPg {
     async fn insertar_poder(&mut self, p: &Poder) -> AppResult<()> {
         sqlx::query!(
             "INSERT INTO poderes (id, tenant_id, reunion_id, bien_privado_id, poderdante_persona_id,
-                 apoderado_persona_id, soporte_archivo_id, estado, motivo, registrado_por,
-                 registrado_en)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 apoderado_persona_id, soporte_archivo_id, soporte_aparte, estado, motivo,
+                 registrado_por, registrado_en)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             p.id.as_uuid(),
             self.ctx.tenant_id.as_uuid(),
             p.reunion_id.as_uuid(),
@@ -1541,6 +1558,7 @@ impl RepositorioAsambleas for TransaccionPg {
             p.poderdante.map(PersonaId::as_uuid),
             p.apoderado.as_uuid(),
             p.soporte_archivo_id.map(ArchivoId::as_uuid),
+            p.soporte_aparte,
             p.estado.as_str(),
             p.motivo,
             p.registrado_por.map(CuentaId::as_uuid),
@@ -2409,8 +2427,8 @@ impl TransaccionPg {
     ) -> AppResult<Vec<Poder>> {
         sqlx::query!(
             "SELECT id, reunion_id, bien_privado_id, poderdante_persona_id, apoderado_persona_id,
-                    soporte_archivo_id, estado, motivo, registrado_por, registrado_en,
-                    revisado_por, revisado_en
+                    soporte_archivo_id, soporte_aparte, estado, motivo, registrado_por,
+                    registrado_en, revisado_por, revisado_en
              FROM poderes
              WHERE ($1::uuid IS NULL OR reunion_id = $1) AND ($2::uuid IS NULL OR id = $2)
              ORDER BY registrado_en, id",
@@ -2429,6 +2447,7 @@ impl TransaccionPg {
                 poderdante: f.poderdante_persona_id.map(PersonaId::from_uuid),
                 apoderado: PersonaId::from_uuid(f.apoderado_persona_id),
                 soporte_archivo_id: f.soporte_archivo_id.map(ArchivoId::from_uuid),
+                soporte_aparte: f.soporte_aparte,
                 estado: EstadoPoder::try_from(f.estado.as_str())?,
                 motivo: f.motivo,
                 registrado_por: f.registrado_por.map(CuentaId::from_uuid),

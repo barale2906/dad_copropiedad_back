@@ -1616,17 +1616,157 @@ async fn rechazar_libera_el_inmueble_y_la_hoja_de_codigos_sale_en_pdf(pool: PgPo
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
-async fn una_asamblea_presencial_no_tiene_pagina_de_registro_y_el_modulo_se_exige(pool: PgPool) {
-    let (ph, _, _) = ph_con_bienes(pool, 3, "0.3333").await;
-    let presencial = en_registro_con(&ph, json!({}), &[]).await;
-    let (s, _) = publica(
+async fn en_una_presencial_el_registro_adelantado_no_cuenta_hasta_que_la_mesa_aprueba_en_la_sala(
+    pool: PgPool,
+) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    sqlx::query("UPDATE personas SET documento = '9000' || right(nombre, 1) || '000'")
+        .execute(&ph.api.duenio)
+        .await
+        .expect("documentos");
+    let r = en_registro_con(&ph, json!({}), &[]).await;
+    let codigo = codigo_de_bien(&ph, &r, &bienes[0]).await;
+
+    // La página pública sirve también a las presenciales.
+    let (s, ficha) = publica(
         &ph,
         Method::GET,
-        &format!("/asambleas/{presencial}/registro-publico"),
+        &format!("/asambleas/{r}/registro-publico"),
         None,
     )
     .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(s, StatusCode::OK, "{ficha}");
+    assert_eq!(ficha["modalidad"], "presencial");
+    assert_eq!(ficha["acepta_registro"], true);
+
+    let (s, a) = publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/autorregistro"),
+        Some(solicitud_registro("B-0000", &codigo, "90000000")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    let quorum = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/quorum"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        quorum["unidades_presentes"], 0,
+        "pendiente no cuenta: {quorum}"
+    );
+
+    // La búsqueda del padrón de la mesa muestra el registro adelantado de ese bien.
+    let busqueda = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/mesa?texto=B-0000"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        busqueda[0]["autorregistro_pendiente_nombre"], "Ana Pérez",
+        "{busqueda}"
+    );
+    assert!(busqueda[0]["autorregistro_pendiente_id"].is_string());
+
+    // La mesa aprueba con la persona presente: queda en la sala y cuenta de una vez.
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let reg = ok(
+        &ph,
+        Method::POST,
+        &format!(
+            "/asambleas/{r}/autorregistros/{}/aprobar",
+            lista[0]["id"].as_str().expect("id")
+        ),
+        Some(json!({})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reg["asistente"]["presente"], true, "{reg}");
+    let quorum = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/quorum"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(quorum["unidades_presentes"], 1, "{quorum}");
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn una_virtual_no_admite_aprobar_en_la_sala_y_el_modulo_se_exige(pool: PgPool) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(20)).to_rfc3339();
+    let virtual_ = id(&ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Asamblea virtual", "tipo": "ordinaria", "modalidad": "virtual",
+            "fecha_programada": fecha, "enlace_video": "https://meet.example/abc",
+            "configuracion": {}
+        })),
+        StatusCode::CREATED,
+    )
+    .await);
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/convocatoria"),
+        Some(json!({ "whatsapp": false })),
+        StatusCode::OK,
+    )
+    .await;
+    let codigo = codigo_de_bien(&ph, &virtual_, &bienes[0]).await;
+    publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/autorregistro"),
+        Some(solicitud_registro("B-0000", &codigo, "999999")),
+    )
+    .await;
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/transiciones"),
+        Some(json!({ "accion": "abrir_registro" })),
+        StatusCode::OK,
+    )
+    .await;
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{virtual_}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let (s, _) = ph
+        .pedir(
+            Method::POST,
+            &format!(
+                "/asambleas/{virtual_}/autorregistros/{}/aprobar",
+                lista[0]["id"].as_str().expect("id")
+            ),
+            Some(json!({ "en_sala": true })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
     let (s, _) = ph
         .pedir(
             Method::GET,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, reunion_id, bien_privado_id, poderdante_persona_id, apoderado_persona_id,\n                    soporte_archivo_id, estado, motivo, registrado_por, registrado_en,\n                    revisado_por, revisado_en\n             FROM poderes\n             WHERE ($1::uuid IS NULL OR reunion_id = $1) AND ($2::uuid IS NULL OR id = $2)\n             ORDER BY registrado_en, id",
+  "query": "SELECT id, reunion_id, bien_privado_id, poderdante_persona_id, apoderado_persona_id,\n                    soporte_archivo_id, soporte_aparte, estado, motivo, registrado_por,\n                    registrado_en, revisado_por, revisado_en\n             FROM poderes\n             WHERE ($1::uuid IS NULL OR reunion_id = $1) AND ($2::uuid IS NULL OR id = $2)\n             ORDER BY registrado_en, id",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "soporte_aparte",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "poderes",
+            "name": "soporte_aparte"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "estado",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "motivo",
         "type_info": "Text",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "registrado_por",
         "type_info": "Uuid",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "registrado_en",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "revisado_por",
         "type_info": "Uuid",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "revisado_en",
         "type_info": "Timestamptz",
         "origin": {
@@ -150,6 +161,7 @@
       false,
       true,
       false,
+      false,
       true,
       true,
       false,
@@ -157,5 +169,5 @@
       true
     ]
   },
-  "hash": "4e04246d452d1a7a5cfe07cff95678a99111f3152d6a821558be9f8252384db4"
+  "hash": "67677d6b71f609b2f3c54c8fb6bdff02700d2cee766828a394f12ff88e3bec9c"
 }
