@@ -250,6 +250,7 @@ where
     tx.encolar(EventoSaliente {
         prioridad: PrioridadSalida::Confirmacion,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: correo.clone(),
             asunto: asunto.into(),
             texto,
@@ -548,6 +549,7 @@ where
     tx.encolar(EventoSaliente {
         prioridad: PrioridadSalida::Confirmacion,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: correo.clone(),
             asunto: "Nuevo inicio de sesión en DAD Copropiedad".into(),
             texto: format!(

@@ -13,8 +13,8 @@ use application::{
             BienPadron, BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
             ConfiguracionReunion, ConteoVotos, DetalleVoto, DirectorioAsambleas, DocumentoReunion,
             EnvioConvocatoria, EstadoLinea, FotoQuorum, LineaWhatsapp, MensajesLinea,
-            ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden, Reunion,
-            TarifaWhatsapp,
+            ParticipacionActa, Poder, PreguntaGuardada, Presencia, PuntoOrden, ReciboRegistrado,
+            Reunion, TarifaWhatsapp,
         },
     },
 };
@@ -326,7 +326,7 @@ impl TransaccionPg {
                JOIN padron_reunion pr ON pr.reunion_id = ab.reunion_id
                                      AND pr.bien_privado_id = ab.bien_privado_id
                WHERE ab.asistente_id = ANY($1) AND ab.hasta IS NULL
-               ORDER BY normalizar(b.codigo), ab.bien_privado_id"#,
+               ORDER BY clave_natural(b.codigo), ab.bien_privado_id"#,
             &ids,
         )
         .fetch_all(&mut *self.tx)
@@ -846,7 +846,7 @@ impl RepositorioAsambleas for TransaccionPg {
                LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id
                                           AND m.bien_privado_id = pr.bien_privado_id
                WHERE pr.reunion_id = $1
-               ORDER BY normalizar(b.codigo), pr.bien_privado_id"#,
+               ORDER BY clave_natural(b.codigo), pr.bien_privado_id"#,
             reunion.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -885,7 +885,7 @@ impl RepositorioAsambleas for TransaccionPg {
                                             AND ab.hasta IS NULL
                WHERE pr.reunion_id = $1
                  AND (normalizar(b.codigo) LIKE normalizar($2) ESCAPE '\' OR p.documento = $3)
-               ORDER BY normalizar(b.codigo), pr.bien_privado_id
+               ORDER BY clave_natural(b.codigo), pr.bien_privado_id
                LIMIT $4"#,
             reunion.as_uuid(),
             escapar_like(texto),
@@ -1731,7 +1731,7 @@ impl RepositorioAsambleas for TransaccionPg {
              JOIN bienes_privados b ON b.tenant_id = v.tenant_id AND b.id = v.bien_privado_id
              JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por
              WHERE v.pregunta_id = $1
-             ORDER BY normalizar(b.codigo), v.opcion_id",
+             ORDER BY clave_natural(b.codigo), v.opcion_id",
             pregunta.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -1761,7 +1761,7 @@ impl RepositorioAsambleas for TransaccionPg {
              JOIN bienes_privados b ON b.tenant_id = p.tenant_id AND b.id = p.bien_privado_id
              JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por
              WHERE p.pregunta_id = $1
-             ORDER BY normalizar(b.codigo), p.bien_privado_id",
+             ORDER BY clave_natural(b.codigo), p.bien_privado_id",
             pregunta.as_uuid()
         )
         .fetch_all(&mut *self.tx)
@@ -1853,13 +1853,76 @@ impl RepositorioAsambleas for TransaccionPg {
         Ok(())
     }
 
+    async fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        outbox_id: i64,
+        token_hash: &[u8],
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "INSERT INTO recibos_convocatoria (outbox_id, tenant_id, reunion_id, persona_id, token_hash)
+             VALUES ($1, $2, $3, $4, $5)",
+            outbox_id,
+            self.ctx.tenant_id.as_uuid(),
+            reunion.as_uuid(),
+            persona.as_uuid(),
+            token_hash,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn recibo_por_token(&mut self, token_hash: &[u8]) -> AppResult<Option<ReciboRegistrado>> {
+        Ok(sqlx::query!(
+            "SELECT reunion_id, persona_id, confirmado_en
+             FROM recibos_convocatoria WHERE token_hash = $1",
+            token_hash
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .map(|f| ReciboRegistrado {
+            reunion_id: ReunionId::from_uuid(f.reunion_id),
+            persona_id: PersonaId::from_uuid(f.persona_id),
+            recibido_en: f.confirmado_en,
+        }))
+    }
+
+    async fn marcar_recibo(&mut self, token_hash: &[u8], ahora: DateTime<Utc>) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE recibos_convocatoria SET confirmado_en = $2
+             WHERE token_hash = $1 AND confirmado_en IS NULL",
+            token_hash,
+            ahora
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
     async fn envios_convocatoria(
         &mut self,
         reunion: ReunionId,
     ) -> AppResult<Vec<EnvioConvocatoria>> {
         sqlx::query!(
             r#"SELECT e.persona_id, p.nombre, e.canal, o.estado AS "estado?", o.enviado_en,
-                      x.estado AS "acuse?"
+                      x.estado AS "acuse?",
+                      CASE WHEN e.canal = 'correo' THEN
+                          (SELECT min(c.confirmado_en) FROM recibos_convocatoria c
+                           WHERE c.tenant_id = e.tenant_id AND c.reunion_id = e.reunion_id
+                             AND c.persona_id = e.persona_id)
+                      END AS "recibido_en?",
+                      ARRAY(SELECT b.codigo
+                            FROM padron_reunion pr
+                            JOIN bienes_privados b
+                              ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id
+                            WHERE pr.reunion_id = e.reunion_id
+                              AND pr.representante_persona_id = e.persona_id
+                            ORDER BY clave_natural(b.codigo)) AS "codigos_bienes!"
                FROM envios_convocatoria e
                JOIN personas p ON p.tenant_id = e.tenant_id AND p.id = e.persona_id
                LEFT JOIN outbox o ON o.id = e.outbox_id
@@ -1876,10 +1939,12 @@ impl RepositorioAsambleas for TransaccionPg {
             Ok(EnvioConvocatoria {
                 persona_id: PersonaId::from_uuid(f.persona_id),
                 nombre: f.nombre,
+                codigos_bienes: f.codigos_bienes,
                 canal: CanalConvocatoria::try_from(f.canal.as_str())?,
                 estado_envio: f.estado.unwrap_or_else(|| "pendiente".into()),
                 acuse: f.acuse,
                 enviado_en: f.enviado_en,
+                recibido_en: f.recibido_en,
             })
         })
         .collect()

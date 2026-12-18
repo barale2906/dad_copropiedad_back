@@ -209,6 +209,9 @@ pub struct SmtpConfig {
     pub contrasena: Option<String>,
     /// Remitente de todos los correos, p. ej. `DAD Copropiedad <no-responder@dominio.co>`.
     pub remitente: String,
+    /// Tope de correos por minuto (0 = sin tope). Protege la reputación de la IP de envío:
+    /// una ráfaga desde un servidor sin historial es lo que los proveedores penalizan.
+    pub max_por_minuto: u32,
 }
 
 impl std::fmt::Debug for SmtpConfig {
@@ -220,6 +223,7 @@ impl std::fmt::Debug for SmtpConfig {
             .field("usuario", &self.usuario.as_ref().map(|_| "<oculto>"))
             .field("contrasena", &self.contrasena.as_ref().map(|_| "<oculto>"))
             .field("remitente", &self.remitente)
+            .field("max_por_minuto", &self.max_por_minuto)
             .finish()
     }
 }
@@ -252,6 +256,7 @@ impl SmtpConfig {
             usuario,
             contrasena,
             remitente: required("SMTP_REMITENTE")?,
+            max_por_minuto: parse_or("SMTP_MAX_POR_MINUTO", 20)?,
         }))
     }
 }
@@ -573,6 +578,37 @@ impl SeguridadConfig {
             registro_abierto: parse_or("REGISTRO_ABIERTO", false)?,
         })
     }
+}
+
+/// Dirección pública de la aplicación web (`WEB_URL_PUBLICA`, p. ej. `https://app.dad.co`): con
+/// ella los correos llevan enlaces que abren la web (recibo de la convocatoria). Sin ella los
+/// correos salen sin esos enlaces.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] si no es `http://` o `https://` con un host, o si trae ruta.
+pub fn web_url_publica() -> Result<Option<String>, ConfigError> {
+    let _ = dotenvy::dotenv();
+    let Some(valor) = optional("WEB_URL_PUBLICA") else {
+        return Ok(None);
+    };
+    validar_url_web(valor.trim()).map(Some)
+}
+
+fn validar_url_web(valor: &str) -> Result<String, ConfigError> {
+    let invalida = |detalle: &str| ConfigError::Invalid {
+        var: "WEB_URL_PUBLICA",
+        detail: detalle.to_owned(),
+    };
+    let sin_barra = valor.trim_end_matches('/');
+    let host = sin_barra
+        .strip_prefix("https://")
+        .or_else(|| sin_barra.strip_prefix("http://"))
+        .ok_or_else(|| invalida("debe empezar por http:// o https://"))?;
+    if host.is_empty() || host.contains('/') || host.contains(char::is_whitespace) {
+        return Err(invalida("debe ser esquema://host[:puerto], sin ruta"));
+    }
+    Ok(sin_barra.to_owned())
 }
 
 /// Valida la lista de orígenes de CORS: `esquema://host[:puerto]` exacto (sin ruta, sin `/`

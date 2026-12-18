@@ -94,7 +94,13 @@ pub struct DatosActa {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HojaRotulos {
     pub titulo: String,
+    /// Códigos en orden; cada uno se imprime [`Self::copias`] veces seguidas.
     pub codigos: Vec<String>,
+    /// Ejemplares idénticos de cada código (uno por pregunta que se vota en papel). Mínimo 1.
+    pub copias: u32,
+    /// Rótulos por línea. Cada número empieza en una línea nueva; con tantos por línea como
+    /// ejemplares, cada línea es un número. De ello depende el ancho de las barras.
+    pub por_fila: u32,
 }
 
 /// Documento tabular (libros del censo a una fecha de corte). Las celdas llegan como texto ya

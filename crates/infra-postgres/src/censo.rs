@@ -583,7 +583,7 @@ impl RepositorioCenso for TransaccionPg {
              LEFT JOIN coeficientes_bien_privado cb
                     ON cb.bien_privado_id = b.id AND cb.cuadro_id = (SELECT id FROM cuadro)
              WHERE t.vigente_desde <= $1 AND (t.vigente_hasta IS NULL OR t.vigente_hasta > $1)
-             ORDER BY normalizar(b.codigo), t.es_representante DESC, normalizar(p.nombre)",
+             ORDER BY clave_natural(b.codigo), t.es_representante DESC, normalizar(p.nombre)",
             corte,
         )
         .fetch_all(&mut *self.tx)
@@ -617,7 +617,7 @@ impl RepositorioCenso for TransaccionPg {
              JOIN bienes_privados b ON b.id = r.bien_privado_id
              JOIN personas p        ON p.id = r.persona_id
              WHERE r.vigente_desde <= $1 AND (r.vigente_hasta IS NULL OR r.vigente_hasta > $1)
-             ORDER BY normalizar(b.codigo), r.es_responsable DESC, normalizar(p.nombre)",
+             ORDER BY clave_natural(b.codigo), r.es_responsable DESC, normalizar(p.nombre)",
             corte,
         )
         .fetch_all(&mut *self.tx)

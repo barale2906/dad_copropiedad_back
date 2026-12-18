@@ -70,6 +70,73 @@ async fn modulo_habilitado_solo_en_su_copropiedad_y_hasta_terminarlo(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn no_se_termina_asambleas_con_reuniones_programadas_o_en_curso(pool: PgPool) {
+    let tenant = crear_copropiedad(&pool).await;
+    let otra = crear_copropiedad(&pool).await;
+    let unidad = UnidadDeTrabajoPg::new(pool_como_app(&pool).await);
+    let plataforma = ContextoPlataforma::sistema();
+    for t in [tenant, otra] {
+        habilitar_modulo(
+            &unidad,
+            &RelojSistema,
+            &plataforma,
+            t,
+            Modulo::Asambleas,
+            None,
+            None,
+        )
+        .await
+        .expect("habilita");
+    }
+    let reunion = async |t: domain::TenantId, estado: &str| {
+        sqlx::query(
+            "INSERT INTO reuniones (id, tenant_id, titulo, tipo, estado, fecha_programada)
+             VALUES (gen_random_uuid(), $1, 'Asamblea', 'ordinaria', $2, now())",
+        )
+        .bind(t.as_uuid())
+        .bind(estado)
+        .execute(&pool)
+        .await
+        .expect("reunión");
+    };
+    // Borradores, cerradas y canceladas no impiden terminarlo; las de otra copropiedad tampoco.
+    for estado in ["borrador", "cerrada", "cancelada"] {
+        reunion(tenant, estado).await;
+    }
+    reunion(otra, "convocada").await;
+    reunion(tenant, "convocada").await;
+
+    let r = terminar_modulo(
+        &unidad,
+        &RelojSistema,
+        &plataforma,
+        tenant,
+        Modulo::Asambleas,
+    )
+    .await;
+    assert!(
+        matches!(r, Err(AppError::Conflicto(_))),
+        "convocada impide terminarlo"
+    );
+
+    sqlx::query("UPDATE reuniones SET estado = 'cancelada' WHERE tenant_id = $1")
+        .bind(tenant.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("cancela");
+    let terminados = terminar_modulo(
+        &unidad,
+        &RelojSistema,
+        &plataforma,
+        tenant,
+        Modulo::Asambleas,
+    )
+    .await
+    .expect("termina");
+    assert_eq!(terminados, 1);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn la_app_no_borra_el_historial_de_modulos(pool: PgPool) {
     let app = pool_como_app(&pool).await;
 

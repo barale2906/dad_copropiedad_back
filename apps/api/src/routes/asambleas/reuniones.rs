@@ -139,6 +139,10 @@ pub async fn listar(
 }
 
 /// Crea una reunión en borrador con su configuración (poderes, mora, base de cómputo).
+///
+/// Una asamblea **ordinaria** que se reúne (no la consulta por escrito) nace con el orden del día
+/// habitual de 15 puntos, con los años según su fecha; se edita mientras esté en borrador.
+/// La extraordinaria nace sin puntos.
 #[utoipa::path(
     post,
     path = "/asambleas",
@@ -478,10 +482,11 @@ pub struct ConvocarPeticion {
 }
 
 impl ConvocarPeticion {
-    fn opciones(&self) -> EnvioConvocatoriaOpciones {
+    fn opciones<'a>(&self, url_web: Option<&'a str>) -> EnvioConvocatoriaOpciones<'a> {
         EnvioConvocatoriaOpciones {
             whatsapp: self.whatsapp.unwrap_or(true),
             correo: self.correo.unwrap_or(true),
+            url_web,
         }
     }
 }
@@ -538,7 +543,7 @@ pub async fn convocar(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok(Json(r.into()))
@@ -570,7 +575,7 @@ pub async fn reenviar_convocatoria(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(ruta.1),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok(Json(r.into()))
@@ -631,7 +636,7 @@ pub async fn segunda_convocatoria(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
-        p.opciones(),
+        p.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(r.into())))

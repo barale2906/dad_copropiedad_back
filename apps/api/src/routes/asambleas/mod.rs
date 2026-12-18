@@ -10,6 +10,8 @@
 //!   ([`acta`]).
 //! - `/papeleta`: la papeleta virtual del asistente (sin sesión; cabecera `X-Papeleta`)
 //!   ([`papeleta`]).
+//! - `/recibo-convocatoria`: el enlace personal del correo de la convocatoria (sin sesión;
+//!   cabecera `X-Recibo`) ([`recibo`]).
 //!
 //! Las líneas de WhatsApp y las tarifas van en `/api/v1/plataforma/whatsapp` ([`lineas`]).
 
@@ -18,6 +20,7 @@ mod dto;
 mod escrutinio;
 pub mod lineas;
 mod papeleta;
+mod recibo;
 mod registro;
 mod reuniones;
 mod votaciones;
@@ -35,4 +38,5 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .merge(votaciones::rutas())
         .merge(acta::rutas())
         .merge(papeleta::rutas())
+        .merge(recibo::rutas())
 }

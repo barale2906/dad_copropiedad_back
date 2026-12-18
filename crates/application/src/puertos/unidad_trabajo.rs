@@ -106,6 +106,7 @@ pub(crate) mod memoria {
         pub personas: Vec<crate::puertos::copropiedades::Persona>,
         pub titularidades: Vec<crate::puertos::copropiedades::Titularidad>,
         pub reuniones_instaladas: u64,
+        pub reuniones_sin_cerrar: u64,
         pub residencias: Vec<crate::puertos::censo::Residencia>,
         pub vehiculos: Vec<crate::puertos::censo::Vehiculo>,
         pub mascotas: Vec<crate::puertos::censo::Mascota>,
@@ -222,6 +223,11 @@ pub(crate) mod memoria {
         /// Modifica los datos confirmados (preparar escenarios de prueba).
         pub fn con_datos(&self, f: impl FnOnce(&mut Datos)) {
             f(&mut self.datos.lock().expect("mutex sano"));
+        }
+
+        /// Simula reuniones programadas o en curso en la copropiedad.
+        pub fn fijar_reuniones_sin_cerrar(&self, n: u64) {
+            self.datos.lock().expect("mutex sano").reuniones_sin_cerrar = n;
         }
 
         /// Simula reuniones instaladas en la copropiedad.
@@ -736,6 +742,10 @@ pub(crate) mod memoria {
             Ok(modulos)
         }
 
+        async fn reuniones_sin_cerrar(&mut self) -> AppResult<u64> {
+            Ok(self.datos.reuniones_sin_cerrar)
+        }
+
         async fn insertar_periodo(&mut self, periodo: &PeriodoModulo) -> AppResult<()> {
             self.datos.modulos.push(*periodo);
             Ok(())
@@ -801,6 +811,7 @@ mod tests {
         let correo = crate::outbox::EventoSaliente {
             prioridad: crate::outbox::PrioridadSalida::Evento,
             mensaje: crate::outbox::MensajeOutbox::Correo(crate::puertos::correo::CorreoSaliente {
+                remitente: None,
                 para: domain::DireccionCorreo::new("a@b.co").expect("válida"),
                 asunto: "Asunto".into(),
                 texto: "Texto".into(),

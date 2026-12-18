@@ -519,3 +519,53 @@ async fn habilitar_modulos_exige_el_permiso_y_una_copropiedad_existente(pool: Pg
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn los_bienes_se_listan_en_orden_natural_y_paginan_sin_saltarse_ninguno(pool: PgPool) {
+    let ph = ph(pool).await;
+    let (s, torre) = ph
+        .pedir(
+            Method::POST,
+            "/agrupaciones",
+            Some(json!({ "tipo": "edificio", "nombre": "Torre 1", "codigo": "T1" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{torre}");
+    // Se crean desordenados a propósito: el orden no es el de creación ni el del texto.
+    let numeros = ["11001", "1201", "1101", "1908", "11708", "1102", "A1", "2"];
+    for numero in numeros {
+        ph.crear_bien(
+            json!({ "tipo": "apartamento", "agrupacion_id": torre["id"], "numero": numero }),
+        )
+        .await;
+    }
+
+    let mut codigos = Vec::new();
+    let mut despues: Option<String> = None;
+    loop {
+        let ruta = match &despues {
+            Some(d) => format!("/bienes-privados?limite=3&despues={d}"),
+            None => "/bienes-privados?limite=3".to_owned(),
+        };
+        let (s, pagina) = ph.pedir(Method::GET, &ruta, None).await;
+        assert_eq!(s, StatusCode::OK, "{pagina}");
+        codigos.extend(
+            pagina["datos"]
+                .as_array()
+                .expect("datos")
+                .iter()
+                .map(|b| b["codigo"].as_str().expect("código").to_owned()),
+        );
+        match pagina["siguiente"].as_str() {
+            Some(d) => despues = Some(d.to_owned()),
+            None => break,
+        }
+    }
+
+    assert_eq!(
+        codigos,
+        [
+            "T1-A1", "T1-2", "T1-1101", "T1-1102", "T1-1201", "T1-1908", "T1-11001", "T1-11708"
+        ]
+    );
+}

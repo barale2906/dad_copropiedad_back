@@ -207,9 +207,18 @@ pub struct RotulosPeticion {
     pub desde: u32,
     #[schema(example = 300)]
     pub cantidad: u32,
+    /// Ejemplares idénticos de cada número, uno por pregunta que se vote en papel (1 a 20; por
+    /// omisión 1). Salen juntos: se recorta la tira de cada persona.
+    #[schema(example = 4)]
+    pub copias: Option<u32>,
+    /// Rótulos por línea (1 a 6; por omisión, los ejemplares de cada número: una línea por
+    /// número). De ello depende el ancho de las barras. Cada número empieza en una línea nueva.
+    #[schema(example = 6)]
+    pub por_fila: Option<u32>,
 }
 
-/// Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir).
+/// Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir), con los ejemplares de
+/// cada número y los que quepan por línea. No depende del estado de la reunión.
 #[utoipa::path(
     post,
     path = "/asambleas/rotulos",
@@ -219,7 +228,7 @@ pub struct RotulosPeticion {
     request_body = RotulosPeticion,
     responses(
         (status = OK, description = "PDF", content_type = "application/pdf", body = Vec<u8>),
-        (status = UNPROCESSABLE_ENTITY, description = "Cantidad o prefijo inválidos (`validacion`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Cantidad, ejemplares, rótulos por línea, total o prefijo inválidos (o barras demasiado finas para tantos por línea) (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
@@ -228,14 +237,19 @@ pub async fn rotulos(
     en: EnCopropiedad,
     Json(p): Json<RotulosPeticion>,
 ) -> ApiResult<Response> {
+    let copias = p.copias.unwrap_or(1);
     let bytes = uc::hoja_rotulos(
         &state.unidad,
         &state.actas,
         &RelojSistema,
         &en.ctx,
-        &p.prefijo,
-        p.desde,
-        p.cantidad,
+        &uc::PaqueteRotulos {
+            prefijo: p.prefijo,
+            desde: p.desde,
+            cantidad: p.cantidad,
+            copias,
+            por_fila: p.por_fila.unwrap_or(copias.min(uc::MAX_ROTULOS_POR_FILA)),
+        },
     )
     .await?;
     Ok(pdf("attachment; filename=\"rotulos.pdf\"", bytes))

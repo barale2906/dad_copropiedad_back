@@ -7,9 +7,12 @@ use std::time::Duration;
 use application::{
     AppError, AppResult,
     outbox::{Canal, MensajeOutbox},
-    puertos::{ColaSalida, LoteSalida, MensajePendiente, mensajeria::MensajeSaliente},
+    puertos::{
+        ColaSalida, LoteSalida, MensajePendiente, correo::RemitenteVisible,
+        mensajeria::MensajeSaliente,
+    },
 };
-use domain::TenantId;
+use domain::{DireccionCorreo, TenantId};
 use sqlx::{PgPool, Postgres, postgres::types::PgInterval};
 
 /// Implementación de [`ColaSalida`] sobre el pool de la aplicación (rol `dad_app`).
@@ -42,7 +45,7 @@ impl ColaSalida for ColaSalidaPg {
 
         let filas = sqlx::query!(
             r#"SELECT id AS "id!", tenant_id AS "tenant_id?", intentos AS "intentos!",
-                      payload AS "payload!"
+                      payload AS "payload!", remitente_nombre, responder_a
                FROM outbox_reclamar($1, $2)"#,
             &canales,
             limite,
@@ -58,11 +61,31 @@ impl ColaSalida for ColaSalidaPg {
                 tenant_id: f.tenant_id.map(TenantId::from_uuid),
                 intentos: u32::try_from(f.intentos).unwrap_or(0),
                 mensaje: serde_json::from_value::<MensajeOutbox>(f.payload)
+                    .map(|m| con_remitente(m, f.remitente_nombre, f.responder_a))
                     .map_err(|e| e.to_string()),
             })
             .collect();
 
         Ok(LoteSalidaPg { tx, mensajes })
+    }
+}
+
+/// Presenta un correo con el nombre de su entidad y su contacto como «Responder a». Un contacto
+/// que no sea una dirección válida se omite (el correo sale igual, solo sin `Reply-To`).
+fn con_remitente(
+    mensaje: MensajeOutbox,
+    nombre: Option<String>,
+    responder_a: Option<String>,
+) -> MensajeOutbox {
+    match (mensaje, nombre) {
+        (MensajeOutbox::Correo(mut c), Some(nombre)) if c.remitente.is_none() => {
+            c.remitente = Some(RemitenteVisible {
+                nombre,
+                responder_a: responder_a.and_then(|d| DireccionCorreo::new(&d).ok()),
+            });
+            MensajeOutbox::Correo(c)
+        }
+        (otro, _) => otro,
     }
 }
 

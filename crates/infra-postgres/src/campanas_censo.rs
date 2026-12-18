@@ -137,7 +137,7 @@ impl RepositorioCampanasCenso for TransaccionPg {
              JOIN personas p ON p.tenant_id = r.tenant_id AND p.id = r.persona_id
              JOIN bienes_privados b ON b.tenant_id = r.tenant_id AND b.id = r.bien_privado_id
              WHERE r.campana_id = $1
-             ORDER BY (r.respuesta = 'cambios' AND r.atendida_en IS NULL) DESC, b.codigo",
+             ORDER BY (r.respuesta = 'cambios' AND r.atendida_en IS NULL) DESC, clave_natural(b.codigo)",
             campana.as_uuid(),
         )
         .fetch_all(&mut *self.tx)

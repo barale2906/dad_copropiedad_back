@@ -321,12 +321,26 @@ domain::enum_texto!(CanalConvocatoria {
 pub struct EnvioConvocatoria {
     pub persona_id: PersonaId,
     pub nombre: String,
+    /// Códigos de los bienes privados del padrón que representa la persona, ordenados.
+    pub codigos_bienes: Vec<String>,
     pub canal: CanalConvocatoria,
     /// Estado en el outbox (`pendiente`, `enviado`, `fallido`).
     pub estado_envio: String,
     /// Último acuse de WhatsApp (`sent`, `delivered`, `read`, `failed`).
     pub acuse: Option<String>,
     pub enviado_en: Option<DateTime<Utc>>,
+    /// Cuándo la persona confirmó con el enlace del correo que recibió la convocatoria
+    /// (solo canal correo, que no tiene acuse de lectura).
+    pub recibido_en: Option<DateTime<Utc>>,
+}
+
+/// Recibo de una convocatoria por correo, tal como lo guarda el sistema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReciboRegistrado {
+    pub reunion_id: ReunionId,
+    pub persona_id: PersonaId,
+    /// `None` mientras no se abra el enlace del correo.
+    pub recibido_en: Option<DateTime<Utc>>,
 }
 
 /// Mensajes de WhatsApp de una reunión, por línea y tipo.
@@ -728,6 +742,28 @@ pub trait RepositorioAsambleas: Send {
         persona: PersonaId,
         canal: CanalConvocatoria,
         outbox_id: i64,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Guarda el enlace de recibido de un correo de convocatoria (solo el hash del token).
+    fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        outbox_id: i64,
+        token_hash: &[u8],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// El recibo al que pertenece un token (por su hash); `None` si no existe.
+    fn recibo_por_token(
+        &mut self,
+        token_hash: &[u8],
+    ) -> impl Future<Output = AppResult<Option<ReciboRegistrado>>> + Send;
+
+    /// Marca el recibo como confirmado; si ya lo estaba conserva la primera fecha.
+    fn marcar_recibo(
+        &mut self,
+        token_hash: &[u8],
+        ahora: DateTime<Utc>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Constancias de envío de la convocatoria con su acuse.

@@ -78,6 +78,17 @@ impl RepositorioModulos for TransaccionPg {
         Ok(())
     }
 
+    async fn reuniones_sin_cerrar(&mut self) -> AppResult<u64> {
+        let n = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM reuniones
+               WHERE estado IN ('convocada', 'en_registro', 'instalada', 'suspendida')"#
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(u64::try_from(n).unwrap_or(0))
+    }
+
     async fn terminar_periodos(&mut self, modulo: Modulo, hasta: DateTime<Utc>) -> AppResult<u64> {
         // Los periodos que empiezan después de `hasta` no se tocan (cerrarlos violaría
         // `hasta > desde`); quien termina un módulo los revisa aparte.

@@ -191,9 +191,14 @@ where
 /// Termina el módulo en la copropiedad desde ahora (los periodos abiertos se cierran; el
 /// historial se conserva). Devuelve cuántos periodos cerró.
 ///
+/// Las asambleas no se pueden dejar sin módulo a medias: con una reunión programada o en curso
+/// el módulo no termina (hay que cerrarla o cancelarla antes).
+///
 /// # Errors
 ///
-/// [`AppError::SinPermiso`] sin `plataforma.modulos.gestionar`.
+/// - [`AppError::SinPermiso`] sin `plataforma.modulos.gestionar`.
+/// - [`AppError::Conflicto`] al terminar [`Modulo::Asambleas`] con una reunión convocada, en
+///   registro, instalada o suspendida.
 pub async fn terminar_modulo<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -208,6 +213,12 @@ where
     ctx.exigir(Permiso::PlataformaModulosGestionar)?;
     let ctx = &en_copropiedad(ctx, tenant);
     let mut tx = unidad.iniciar(ctx).await?;
+    if modulo == Modulo::Asambleas && tx.reuniones_sin_cerrar().await? > 0 {
+        return Err(AppError::Conflicto(
+            "hay asambleas programadas o en curso: ciérrelas o cancélelas antes de terminar el módulo"
+                .into(),
+        ));
+    }
     let terminados = tx.terminar_periodos(modulo, reloj.ahora()).await?;
     if terminados > 0 {
         let detalle = DetalleAuditoria::vacio().con("modulo", modulo.as_str())?;
@@ -340,6 +351,84 @@ mod tests {
                 .is_err()
         );
         assert_eq!(unidad.confirmados()[0].1.accion, ACCION_HABILITAR);
+    }
+
+    #[tokio::test]
+    async fn terminar_asambleas_con_una_reunion_programada_o_en_curso_es_conflicto() {
+        let unidad = UnidadEnMemoria::default();
+        let tenant = TenantId::nuevo();
+        habilitar_modulo(
+            &unidad,
+            &RelojEn(dia(1)),
+            &plataforma(),
+            tenant,
+            Modulo::Asambleas,
+            None,
+            None,
+        )
+        .await
+        .expect("habilita");
+        unidad.fijar_reuniones_sin_cerrar(1);
+
+        let r = terminar_modulo(
+            &unidad,
+            &RelojEn(dia(8)),
+            &plataforma(),
+            tenant,
+            Modulo::Asambleas,
+        )
+        .await;
+
+        assert!(matches!(r, Err(AppError::Conflicto(_))));
+        let ctx = Contexto::new(tenant);
+        assert!(
+            exigir_modulo(&unidad, &RelojEn(dia(9)), &ctx, Modulo::Asambleas)
+                .await
+                .is_ok(),
+            "el módulo sigue habilitado"
+        );
+
+        unidad.fijar_reuniones_sin_cerrar(0);
+        let terminados = terminar_modulo(
+            &unidad,
+            &RelojEn(dia(10)),
+            &plataforma(),
+            tenant,
+            Modulo::Asambleas,
+        )
+        .await
+        .expect("sin reuniones pendientes termina");
+        assert_eq!(terminados, 1);
+    }
+
+    #[tokio::test]
+    async fn otro_modulo_termina_aunque_haya_reuniones_sin_cerrar() {
+        let unidad = UnidadEnMemoria::default();
+        let tenant = TenantId::nuevo();
+        habilitar_modulo(
+            &unidad,
+            &RelojEn(dia(1)),
+            &plataforma(),
+            tenant,
+            Modulo::GestionAdministrativa,
+            None,
+            None,
+        )
+        .await
+        .expect("habilita");
+        unidad.fijar_reuniones_sin_cerrar(3);
+
+        let terminados = terminar_modulo(
+            &unidad,
+            &RelojEn(dia(8)),
+            &plataforma(),
+            tenant,
+            Modulo::GestionAdministrativa,
+        )
+        .await
+        .expect("termina");
+
+        assert_eq!(terminados, 1);
     }
 
     #[tokio::test]

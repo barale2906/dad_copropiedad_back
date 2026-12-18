@@ -4,7 +4,7 @@
 > Ante cualquier diferencia manda el contrato. Las convenciones (sesión, errores,
 > paginación, archivos…) están en [guia-frontend.md](guia-frontend.md).
 
-719 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
+721 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
 operación según su respuesta 403; en cursiva, la regla cuando no es un permiso (ser el
 titular, la papeleta, el enlace firmado…); vacío = basta la sesión o la credencial.
 **Errores propios**: además de 401 y 404, que imponen la sesión y la entidad. 🔓 = sin
@@ -29,7 +29,7 @@ sesión de persona.
 - [directorio](#directorio) (23): Directorio de comercios y servicios que alcanzan a la copropiedad (por cercanía, municipio o todo el país), con reseñas anónimas de residentes y propietarios; y, en `/plataforma/publicidad`, el catálogo de categorías, los anunciantes, sus fichas y la moderación (plan 08)
 - [mantenimiento](#mantenimiento) (22): Inventario de activos con hoja de vida, planes preventivos, órdenes de trabajo y obligaciones periódicas (módulo `gestion_administrativa`)
 - [importaciones](#importaciones) (16): Importación masiva desde CSV/XLSX con vista previa
-- [asambleas](#asambleas) (54): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
+- [asambleas](#asambleas) (56): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
 - [acceso](#acceso) (52): Control de acceso (plan 05): visitas con aviso al primer respondiente y escalamiento (2 min a todos los residentes, 5 min llamada), pre-autorizaciones con QR firmado, correspondencia con avisos cada 24 h y entrega con firma o foto, minuta, bitácora, credenciales, autorizaciones, biometría con consentimiento y la API de los puentes (`/api/v1/puentes`)
 - [proteccion_datos](#proteccion-datos) (13): Protección de datos personales (Ley 1581 de 2012): política de tratamiento versionada, autorizaciones por finalidad, consultas y reclamos del titular con plazos en días hábiles y prórroga, «mis datos»
 - [auditoria](#auditoria) (1): Consulta de la auditoría de la copropiedad (solo lectura; nunca trae datos personales)
@@ -440,7 +440,7 @@ Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y cons
 | POST | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/acta` | Genera (o regenera mientras no se apruebe) el acta en PDF con Typst y la guarda como archivo con datos personales (`acta_archivo_id`). | `asambleas.conducir` |  | 200 `ReunionRespuesta` | 403, 409 |
 | PUT | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/acta/estado` | Sube el escaneo firmado, aprueba o publica el acta. | `asambleas.conducir` | `PasoActaPeticion` | 200 `ReunionRespuesta` | 403, 409 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/actas` | Libro de actas: reuniones con el acta publicada. | `asambleas.ver` |  | 200 `[ReunionRespuesta]` | 403 |
-| POST | `/copropiedades/{copropiedad_id}/asambleas/rotulos` | Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir). | `asambleas.registrar` | `RotulosPeticion` | 200 `application/pdf` | 403, 422 |
+| POST | `/copropiedades/{copropiedad_id}/asambleas/rotulos` | Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir), con los ejemplares de cada número y los que quepan por línea. No depende del estado de la reunión. | `asambleas.registrar` | `RotulosPeticion` | 200 `application/pdf` | 403, 422 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/planilla-firmas` | Planilla de firmas de asistencia (PDF): el padrón de la reunión, con espacio para firmar. | `asambleas.registrar` |  | 200 `application/pdf` | 403, 409 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/reportes/asistencia` | Asistencia (un renglón por bien representado), en JSON o CSV. | `asambleas.ver` |  | 200 `[FilaAsistenciaRespuesta]` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/reportes/votos/{pregunta_id}` | Votos de una pregunta (en reservadas, la opción solo con permiso y auditada). | `asambleas.ver` `asambleas.votos.ver_detalle` |  | 200 `[FilaVotoRespuesta]` | 403 |
@@ -450,6 +450,8 @@ Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y cons
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/ingreso` | Ingreso virtual (reuniones virtuales o mixtas): cuenta para el quórum desde ahora. |  |  | 200 `AsistenteRespuesta` | 409, 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/salida` | «Salir de la asamblea»: sus votos se conservan. |  |  | 200 `AsistenteRespuesta` | 409, 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/votos` | Vota por **todos** sus bienes habilitados (canal web). Exige `Idempotency-Key`. | _Papeleta inválida o el asistente no está presente (`no_inscrito`) o módulo no contratado (`modulo_no_habilitado`)_ | `VotoPapeletaPeticion` | 201 `VotoRespuesta` | 403, 409, 429 |
+| GET | 🔓 `/copropiedades/{copropiedad_id}/recibo-convocatoria` | La convocatoria a la que corresponde el enlace del correo y si ya se confirmó. |  |  | 200 `ReciboConvocatoriaRespuesta` | 429 |
+| POST | 🔓 `/copropiedades/{copropiedad_id}/recibo-convocatoria` | Confirma que la persona recibió la convocatoria. Idempotente: conserva la primera fecha. |  |  | 200 `ReciboConvocatoriaRespuesta` | 429 |
 
 ## acceso
 
@@ -595,7 +597,7 @@ Operación de la plataforma (exige segundo factor)
 | POST | `/plataforma/copropiedades` | Da de alta una copropiedad (en configuración) y le asigna su primer administrador. | `plataforma.copropiedades.crear` | `NuevaCopropiedadPeticion` | 201 `CopropiedadRespuesta` | 403, 409, 422 |
 | POST | `/plataforma/copropiedades/{copropiedad_id}/estado` | Activa, suspende, reactiva o retira una copropiedad (alias de `POST /plataforma/entidades/{entidad_id}/estado`). | `plataforma.copropiedades.crear` | `EstadoCopropiedadPeticion` | 200 `EstadoCopropiedadRespuesta` | 403, 409 |
 | POST | `/plataforma/copropiedades/{copropiedad_id}/modulos` | Habilita un módulo en una copropiedad (venta por módulo). Los endpoints del módulo dejan de responder `modulo_no_habilitado` desde `desde`. Si la entidad tiene suscripción y hay un producto con tarifa para el módulo, agrega su línea de cobro. | `plataforma.modulos.gestionar` | `HabilitarModuloPeticion` | 201 `PeriodoModuloRespuesta` | 403, 422 |
-| DELETE | `/plataforma/copropiedades/{copropiedad_id}/modulos/{modulo}` | Termina un módulo en una copropiedad desde ahora; el historial de periodos se conserva. | `plataforma.modulos.gestionar` |  | 200 `ModuloTerminadoRespuesta` | 403, 422 |
+| DELETE | `/plataforma/copropiedades/{copropiedad_id}/modulos/{modulo}` | Termina un módulo en una copropiedad desde ahora; el historial de periodos se conserva. El de asambleas no termina con una reunión convocada, en registro, instalada o suspendida. | `plataforma.modulos.gestionar` |  | 200 `ModuloTerminadoRespuesta` | 403, 409, 422 |
 | GET | `/plataforma/roles` | Roles de plataforma (plantillas y propios). | `plataforma.roles.asignar` `plataforma.roles.gestionar` |  | 200 `[RolRespuesta]` | 403 |
 | POST | `/plataforma/roles` | Crea un rol de plataforma propio (solo permisos de plataforma). | `plataforma.roles.gestionar` | `NuevoRolPeticion` | 201 `RolRespuesta` | 403, 409 |
 | PUT | `/plataforma/roles/{rol_id}/permisos` | Reemplaza los permisos de un rol de plataforma propio. | `plataforma.roles.gestionar` | `PermisosPeticion` | 200 `RolRespuesta` | 403 |

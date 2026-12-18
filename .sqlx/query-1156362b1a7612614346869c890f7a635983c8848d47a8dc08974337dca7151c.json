@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT b.id, b.codigo, b.tipo, b.area_privada_m2, b.activo, b.referencia_pago,\n                      b.pagador_persona_id,\n                      (SELECT t.persona_id FROM titularidades t\n                       WHERE t.bien_privado_id = b.id AND t.es_representante\n                         AND t.vigente_hasta IS NULL\n                       LIMIT 1) AS deudor_persona_id\n               FROM bienes_privados b ORDER BY normalizar(b.codigo), b.id",
+  "query": "SELECT b.id, b.codigo, b.tipo, b.area_privada_m2, b.activo, b.referencia_pago,\n                      b.pagador_persona_id,\n                      (SELECT t.persona_id FROM titularidades t\n                       WHERE t.bien_privado_id = b.id AND t.es_representante\n                         AND t.vigente_hasta IS NULL\n                       LIMIT 1) AS deudor_persona_id\n               FROM bienes_privados b ORDER BY clave_natural(b.codigo), b.id",
   "describe": {
     "columns": [
       {
@@ -101,5 +101,5 @@
       null
     ]
   },
-  "hash": "290875020852a0616458f92fda74258d6c97dd6829fe72946c390da6cfcfdcb6"
+  "hash": "1156362b1a7612614346869c890f7a635983c8848d47a8dc08974337dca7151c"
 }

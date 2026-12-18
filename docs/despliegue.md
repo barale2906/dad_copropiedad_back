@@ -30,9 +30,12 @@ Parten de `.env.example`. Las de producción que no pueden faltar:
 - `ARCHIVOS_URL_PUBLICA=https://api.<dominio>`.
 - `CORS_ORIGENES=https://app.<dominio>` si la web (Vue) se sirve en otro dominio que la API
   (varios separados por comas, sin `/` final). Vacío si la web y la API comparten dominio.
+- `WEB_URL_PUBLICA=https://app.<dominio>`: dirección de la web (sin ruta ni `/` final) para los
+  enlaces de los correos (el «Confirmo que recibí» de la convocatoria). Sin ella los correos salen
+  sin enlace.
 - Límites: `CONFIAR_PROXY=true` (Nginx fija `X-Real-IP`), `LIMITE_AUTH_POR_MINUTO`,
   `LIMITE_PUBLICO_POR_MINUTO`.
-- `SMTP_*` (HestiaCP), `WHATSAPP_*` (Meta), `FCM_CREDENCIALES=/app/secretos/firebase.json`
+- `SMTP_*` (HestiaCP; `SMTP_MAX_POR_MINUTO` limita el ritmo de envío, ver «Reputación del correo» en §7), `WHATSAPP_*` (Meta), `FCM_CREDENCIALES=/app/secretos/firebase.json`
   (montar el JSON como volumen de solo lectura en `api` y `gateway` si se usa push).
 
 ## 3. Preparar el VPS (una sola vez)
@@ -155,6 +158,19 @@ publica a internet (solo lo ven la API, el gateway y `migracion` por la red inte
   probado al menos una vez al trimestre.
 - Archivos: el volumen `archivos` (o `ARCHIVOS_DIR`) con la misma frecuencia.
 - `.env.produccion` y la cuenta de servicio de Firebase, en el gestor de secretos del equipo.
+
+### Reputación del correo
+
+- Todo correo sale desde `SMTP_REMITENTE` (la dirección con SPF, DKIM y DMARC de su dominio). El
+  nombre que ve quien recibe es el de la entidad dueña del mensaje y «Responder» escribe al
+  correo de contacto de esa entidad (`entidades.correo`); la plataforma no usa dominios ajenos
+  como remitente (sin su SPF/DKIM serían rechazados o parecerían suplantación).
+- `SMTP_MAX_POR_MINUTO` (por omisión 20; 0 = sin tope) espacia los envíos del gateway. Una
+  convocatoria de 540 correos tarda ~27 min con 20/min; el outbox conserva lo pendiente.
+  Con una IP nueva, empiece en 10-20 por minuto las primeras semanas y suba despacio mirando
+  rebotes y quejas. Un tope no sustituye lo demás: DNS inverso, SPF/DKIM/DMARC alineados,
+  retirar las direcciones que rebotan y, con volumen alto, un relevo transaccional (SES,
+  Mailgun, Postmark) o un subdominio aparte para los masivos.
 
 ## 8. Verificación después de cada despliegue
 

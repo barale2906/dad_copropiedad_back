@@ -209,14 +209,22 @@ pub struct DetalleReunionRespuesta {
 pub struct ConstanciaRespuesta {
     pub persona_id: Uuid,
     pub nombre: String,
+    /// Códigos de los bienes privados que representa la persona en el padrón (por ejemplo
+    /// `T1-101`), para identificarla sin depender del nombre.
+    #[schema(example = json!(["T1-101", "T1-102"]))]
+    pub codigos_bienes: Vec<String>,
     /// `whatsapp` o `correo`.
     #[schema(value_type = crate::esquemas::CanalConvocatoria)]
     pub canal: &'static str,
-    /// `pendiente`, `enviado` o `fallido`.
+    /// `pendiente` (en cola), `enviado` (el servidor de correo o WhatsApp lo aceptó) o
+    /// `fallido`. El correo no tiene acuse de lectura: su prueba es `enviado` con `enviado_en`.
     pub estado_envio: String,
     /// Último acuse de WhatsApp: `sent`, `delivered`, `read` o `failed`.
     pub acuse: Option<String>,
     pub enviado_en: Option<DateTime<Utc>>,
+    /// Solo en correo: cuándo la persona confirmó con el enlace del correo que recibió la
+    /// convocatoria; `null` si todavía no (o si el correo salió sin enlace).
+    pub recibido_en: Option<DateTime<Utc>>,
 }
 
 impl From<EnvioConvocatoria> for ConstanciaRespuesta {
@@ -224,10 +232,12 @@ impl From<EnvioConvocatoria> for ConstanciaRespuesta {
         Self {
             persona_id: e.persona_id.as_uuid(),
             nombre: e.nombre,
+            codigos_bienes: e.codigos_bienes,
             canal: e.canal.as_str(),
             estado_envio: e.estado_envio,
             acuse: e.acuse,
             enviado_en: e.enviado_en,
+            recibido_en: e.recibido_en,
         }
     }
 }

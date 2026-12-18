@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", tenant_id AS \"tenant_id?\", intentos AS \"intentos!\",\n                      payload AS \"payload!\"\n               FROM outbox_reclamar($1, $2)",
+  "query": "SELECT id AS \"id!\", tenant_id AS \"tenant_id?\", intentos AS \"intentos!\",\n                      payload AS \"payload!\", remitente_nombre, responder_a\n               FROM outbox_reclamar($1, $2)",
   "describe": {
     "columns": [
       {
@@ -26,6 +26,18 @@
         "name": "payload!",
         "type_info": "Jsonb",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "remitente_nombre",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "responder_a",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -38,8 +50,10 @@
       null,
       null,
       null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "d9a10e2a017bff423394c96aeb99bd45f2c4dc37a42478a9ebeeaf5683200a42"
+  "hash": "d72e8377d7396fcc623073fca27a9c9afc6878f16056618386480ae01a202728"
 }

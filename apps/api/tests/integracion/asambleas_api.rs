@@ -110,14 +110,6 @@ async fn en_registro_con(ph: &Ph, configuracion: Value, morosos: &[&str]) -> Str
     )
     .await;
     let r = id(&r);
-    ok(
-        ph,
-        Method::POST,
-        &format!("/asambleas/{r}/puntos"),
-        Some(json!({ "orden": 1, "titulo": "Quórum" })),
-        StatusCode::CREATED,
-    )
-    .await;
     let c = ok(
         ph,
         Method::POST,
@@ -487,6 +479,42 @@ async fn hoja_de_rotulos_en_pdf(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn los_rotulos_se_imprimen_con_ejemplares_y_por_linea_y_se_validan_los_limites(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 1, "1").await;
+    let pedir = |cuerpo: serde_json::Value| {
+        let req = Request::post(format!("{}/asambleas/rotulos", ph.base))
+            .header(header::AUTHORIZATION, format!("Bearer {}", ph.admin))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(cuerpo.to_string()))
+            .expect("petición");
+        ph.api.router.clone().oneshot(req)
+    };
+    let ok =
+        pedir(json!({ "prefijo": "ASM", "desde": 1, "cantidad": 20, "copias": 6, "por_fila": 6 }))
+            .await
+            .expect("router");
+    assert_eq!(ok.status(), StatusCode::OK);
+    for malo in [
+        json!({ "prefijo": "ASM", "desde": 1, "cantidad": 20, "copias": 0 }),
+        json!({ "prefijo": "ASM", "desde": 1, "cantidad": 20, "copias": 21 }),
+        json!({ "prefijo": "ASM", "desde": 1, "cantidad": 1000, "copias": 6 }),
+        json!({ "prefijo": "ASM", "desde": 1, "cantidad": 20, "copias": 2, "por_fila": 0 }),
+        json!({ "prefijo": "ASM", "desde": 1, "cantidad": 20, "copias": 2, "por_fila": 9 }),
+    ] {
+        let res = pedir(malo).await.expect("router");
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let res = pedir(json!({ "prefijo": "ASM", "desde": 1, "cantidad": 2, "por_fila": "muchos" }))
+        .await
+        .expect("router");
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "un valor que no es número es una petición mal formada"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn convoca_con_poca_antelacion_reenvia_y_genera_la_planilla_de_firmas(pool: PgPool) {
     let (ph, _, _) = ph_con_bienes(pool, 2, "0.5").await;
     let fecha = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
@@ -505,14 +533,6 @@ async fn convoca_con_poca_antelacion_reenvia_y_genera_la_planilla_de_firmas(pool
     let planilla = format!("{}/asambleas/{r}/planilla-firmas", ph.base);
     let (s, _, _) = ph.api.descargar(&planilla, &ph.admin).await;
     assert_eq!(s, StatusCode::CONFLICT, "sin convocar no hay padrón");
-    ok(
-        &ph,
-        Method::POST,
-        &format!("/asambleas/{r}/puntos"),
-        Some(json!({ "orden": 1, "titulo": "Quórum" })),
-        StatusCode::CREATED,
-    )
-    .await;
 
     for ruta in ["convocatoria", "convocatoria/reenvio"] {
         let c = ok(
@@ -1071,4 +1091,169 @@ async fn el_asistente_vota_desde_su_papeleta_una_vez_y_solo_presente(pool: PgPoo
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn la_asamblea_ordinaria_se_crea_con_su_orden_del_dia_estandar(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+    let creada = ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Ordinaria", "tipo": "ordinaria", "modalidad": "presencial",
+            "fecha_programada": fecha, "lugar": "Salón comunal"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let r = id(&creada);
+    let detalle = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let puntos = detalle["puntos"].as_array().expect("puntos");
+    assert_eq!(puntos.len(), 15);
+    assert_eq!(puntos[0]["orden"], 1);
+    assert_eq!(
+        puntos[0]["titulo"],
+        "Instalación de Asamblea y Registro de Propietarios"
+    );
+
+    let extraordinaria = ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Extraordinaria", "tipo": "extraordinaria", "modalidad": "presencial",
+            "fecha_programada": fecha, "lugar": "Salón comunal"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let detalle = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{}", id(&extraordinaria)),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(detalle["puntos"].as_array().expect("puntos").is_empty());
+}
+
+/// Petición del enlace de recibido del correo: el token en `X-Recibo` es la credencial.
+async fn recibo(ph: &Ph, metodo: Method, token: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(metodo)
+        .uri(format!("{}/recibo-convocatoria", ph.base))
+        .header("x-recibo", token)
+        .body(Body::empty())
+        .expect("petición");
+    let res = ph.api.router.clone().oneshot(req).await.expect("respuesta");
+    let estado = res.status();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.expect("cuerpo");
+    (
+        estado,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_correo_de_la_convocatoria_trae_un_enlace_que_prueba_el_recibido(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 2, "0.5").await;
+    sqlx::query("UPDATE personas SET correo = 'p' || substr(md5(id::text), 1, 8) || '@ph.co'")
+        .execute(&ph.api.duenio)
+        .await
+        .expect("correos");
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(20)).to_rfc3339();
+    let r = ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Ordinaria", "tipo": "ordinaria", "modalidad": "presencial",
+            "fecha_programada": fecha, "lugar": "Salón comunal"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let r = id(&r);
+    let c = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/convocatoria"),
+        Some(json!({ "whatsapp": false })),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(c["envios_correo"], 2);
+
+    let texto: String = sqlx::query_scalar(
+        "SELECT payload->>'texto' FROM outbox
+         WHERE canal = 'correo' AND payload->>'asunto' LIKE 'Convocatoria:%' ORDER BY id LIMIT 1",
+    )
+    .fetch_one(&ph.api.duenio)
+    .await
+    .expect("correo encolado");
+    assert!(
+        texto.contains(&format!("/recibido/{}#t=", ph.id)),
+        "{texto}"
+    );
+    let token = texto
+        .split("#t=")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .expect("token")
+        .to_owned();
+
+    // Abrir el enlace muestra la convocatoria y no confirma.
+    let (s, v) = recibo(&ph, Method::GET, &token).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["titulo"], "Ordinaria");
+    assert_eq!(v["recibido_en"], Value::Null);
+    let constancias = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/convocatoria/constancias"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(constancias.as_array().expect("lista").iter().all(|c| {
+        c["recibido_en"].is_null()
+            && c["codigos_bienes"]
+                .as_array()
+                .is_some_and(|b| !b.is_empty())
+    }));
+
+    // El botón confirma, una sola vez.
+    let (s, primera) = recibo(&ph, Method::POST, &token).await;
+    assert_eq!(s, StatusCode::OK, "{primera}");
+    assert!(primera["recibido_en"].is_string());
+    let (_, segunda) = recibo(&ph, Method::POST, &token).await;
+    assert_eq!(segunda["recibido_en"], primera["recibido_en"]);
+    let constancias = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/convocatoria/constancias"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let recibidas = constancias
+        .as_array()
+        .expect("lista")
+        .iter()
+        .filter(|c| c["recibido_en"].is_string())
+        .count();
+    assert_eq!(recibidas, 1);
+
+    let (s, _) = recibo(&ph, Method::POST, "token-inventado").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
 }

@@ -439,6 +439,8 @@ aparece con candado y lleva a activarlo (las rutas responden 403 `segundo_factor
 | Sección del centro de operación | Acciones (permiso de plataforma) | Rutas |
 |---|---|---|
 | Clientes y módulos | Copropiedades (`plataforma.copropiedades.ver`; alta con `plataforma.copropiedades.crear`) · Empresas (`plataforma.entidades.crear`) · Módulos contratados (`plataforma.modulos.gestionar`) | `/plataforma/{copropiedades,entidades}` |
+
+Apagar un módulo (`DELETE /plataforma/copropiedades/{id}/modulos/{modulo}`) solo cierra su periodo: los datos se conservan y vuelven al habilitarlo. El de **asambleas** responde 409 `conflicto` si el cliente tiene una reunión convocada, en registro, instalada o suspendida; muestre el mensaje y ofrezca ir a la lista de asambleas para cerrarla o cancelarla.
 | Usuarios de la plataforma | Roles y asignaciones (`plataforma.roles.gestionar`, `plataforma.roles.asignar`) · Bloquear cuentas (`plataforma.cuentas.bloquear`) | `/plataforma/{roles,asignaciones,cuentas}` |
 | Organizaciones | Reclamaciones (`plataforma.organizaciones.revisar`) | `/plataforma/reclamaciones` |
 | Normativa | PUC, retenciones y UVT, IVA, ICA, exógena, tasas de referencia (`plataforma.normativa.gestionar`) · Plantillas contables (`plataforma.plantillas_contables.publicar`) | `/plataforma/{puc,retenciones,uvt,tributario,tasas-referencia,plantillas-contables}` |
@@ -657,7 +659,10 @@ roles en el cliente hace falta un acceso de soporte, que es de solo lectura).
 El orden de la gestión es:
 
 1. **Preparación**: crear la reunión (`TipoReunion`, modalidad, configuración: poderes por
-   apoderado, `EfectoMora`, `BaseComputo`, temporizador) → orden del día (`…/puntos`) → anexos →
+   apoderado, `EfectoMora`, `BaseComputo`, temporizador) → orden del día (`…/puntos`; una **ordinaria que se reúne** nace con el orden del día
+   habitual de 15 puntos —instalación, quórum, presidente y secretario, estados financieros del año
+   anterior, presupuesto del año de la asamblea, elecciones, proposiciones…— que se edita en borrador;
+   la extraordinaria y la consulta por escrito nacen sin puntos) → anexos →
    preguntas en borrador (`TipoPregunta`, `TipoVoto` nominal o reservado).
 2. **Convocatoria** (`…/convocatoria`): fija el **padrón** y ya no cambia; envía WhatsApp y correo.
    La antelación de 15 días de las ordinarias (art. 39) **no bloquea** y la interfaz solo la menciona como nota discreta (sin advertencias); queda
@@ -666,11 +671,11 @@ El orden de la gestión es:
    `…/planilla-firmas` (`asambleas.registrar`) entrega el PDF para firmar la asistencia, con las
    casillas de autorización de envío por WhatsApp, correo u otro medio (quedan en el papel: no se
    registran solas en protección de datos).
-   Constancias de envío con su acuse en `…/convocatoria/constancias`. Morosos: `PUT …/morosos` o
+   Constancias de envío con su acuse en `…/convocatoria/constancias`. Cada una trae `codigos_bienes` (los bienes que representa la persona; muéstrelos junto al nombre). `estado_envio` es `pendiente` (en cola), `enviado` o `fallido`; el **correo no tiene acuse de lectura**, así que `enviado` con `enviado_en` es su estado final correcto (no lo muestre como «pendiente»); solo WhatsApp trae `acuse` (`sent`, `delivered`, `read`). Morosos: `PUT …/morosos` o
    planilla, después de convocar y antes de instalar.
 3. **Registro** (`…/transiciones` a `en_registro`): la mesa busca en `…/mesa` por código de bien o
    documento, registra al asistente con sus bienes y poderes en un toque; cuenta para el quórum de
-   inmediato. Rótulos Code 128 (`POST …/asambleas/rotulos`) para votar levantando el rótulo.
+   inmediato. Rótulos Code 128 (`POST …/asambleas/rotulos`: `prefijo`, `desde`, `cantidad`, `copias` —ejemplares idénticos de cada número, uno por pregunta votada en papel, 1 a 20— y `por_fila` —cuántos por línea, 1 a 6, sin girar la hoja; por omisión los ejemplares, así cada línea es un número—) para votar con el rótulo; solo llevan barras y código; se pueden imprimir desde que se convoca, sin esperar al registro. Las constancias de la convocatoria llegan ordenadas por el código de los bienes (orden natural).
 4. **Instalación** (exige quórum) y conducción: `GET …/quorum`, tablero en vivo por WebSocket
    (§14), puntos que avanzan, salidas y reingresos. Sin quórum en primera:
    `…/segunda-convocatoria`.
@@ -977,6 +982,7 @@ antes de reintentar y muestre un aviso; no reintente en bucle.
 | Cabecera | Para qué |
 |---|---|
 | `X-Papeleta` | Papeleta virtual de una asamblea (el token del enlace personal del asistente). |
+| `X-Recibo` | Recibo de la convocatoria: el token del enlace personal que trae el **correo** (`GET`/`POST …/recibo-convocatoria`). |
 | `X-Enlace-Directorio` | Directorio público de la copropiedad (enlace que se comparte en grupos). |
 | `X-Pantalla` | Pantalla de publicidad del lobby. |
 | `X-Comercio` | El comercio redime cupones (`POST /publicidad/cupones/redimir`); enlace sugerido `https://<web>/comercio#t=<token>`. |
@@ -991,6 +997,7 @@ al servidor ni queda en los registros de Nginx ni en `Referer`:
 | Credencial | Enlace de la web | Cabecera hacia la API |
 |---|---|---|
 | Papeleta | `https://<web>/papeleta/<copropiedad_id>#t=<token>` | `X-Papeleta` |
+| Recibo de la convocatoria | `https://<web>/recibido/<copropiedad_id>#t=<token>` (lo arma el backend en el correo con `WEB_URL_PUBLICA`) | `X-Recibo` |
 | Directorio público | `https://<web>/directorio/<copropiedad_id>#t=<token>` | `X-Enlace-Directorio` |
 | Pantalla del lobby | `https://<web>/pantalla/<copropiedad_id>#t=<token>` | `X-Pantalla` |
 

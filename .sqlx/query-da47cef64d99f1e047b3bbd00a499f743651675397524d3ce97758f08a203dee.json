@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,\n                    matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,\n                    coeficiente\n             FROM bienes_privados WHERE bien_principal_id = $1 ORDER BY codigo",
+  "query": "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,\n                    matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,\n                    coeficiente\n             FROM bienes_privados WHERE bien_principal_id = $1 ORDER BY clave_natural(codigo)",
   "describe": {
     "columns": [
       {
@@ -168,5 +168,5 @@
       true
     ]
   },
-  "hash": "9a63e779e110c5477b39f84bf5b4ef30e021e0cd24d88c84f66f49882451f440"
+  "hash": "da47cef64d99f1e047b3bbd00a499f743651675397524d3ce97758f08a203dee"
 }

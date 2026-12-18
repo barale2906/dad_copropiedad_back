@@ -1005,6 +1005,7 @@ where
     tx.encolar(EventoSaliente {
         prioridad: PrioridadSalida::Evento,
         mensaje: MensajeOutbox::Correo(CorreoSaliente {
+            remitente: None,
             para: para.clone(),
             asunto: format!("Certificado de retenciones · {}", c.entidad),
             texto: cuerpo,

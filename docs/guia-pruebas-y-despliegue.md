@@ -256,6 +256,7 @@ PLATAFORMA_EXIGE_SEGUNDO_FACTOR=true
 REGISTRO_ABIERTO=false
 CONFIAR_PROXY=true
 CORS_ORIGENES=https://app.$DOM
+WEB_URL_PUBLICA=https://app.$DOM
 
 # --- Secretos propios (rotarlos invalida enlaces y QR vigentes) ---
 ARCHIVOS_SECRETO_ENLACES=$(openssl rand -hex 32)
@@ -275,6 +276,7 @@ SMTP_SEGURIDAD=starttls
 SMTP_USUARIO=no-responder@$DOM
 SMTP_CONTRASENA=<contraseña del buzón>
 SMTP_REMITENTE="DAD Copropiedad <no-responder@$DOM>"
+SMTP_MAX_POR_MINUTO=20
 EOF
 chmod 600 .env.produccion
 ```

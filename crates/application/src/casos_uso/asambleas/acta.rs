@@ -33,8 +33,30 @@ use crate::{
     },
 };
 
-/// Máximo de rótulos por hoja.
+/// Máximo de números distintos por hoja de rótulos.
 pub const MAX_ROTULOS: u32 = 1000;
+/// Máximo de ejemplares de cada rótulo (uno por pregunta que se vota en papel).
+pub const MAX_COPIAS_ROTULO: u32 = 20;
+/// Máximo de rótulos impresos en una hoja (números × ejemplares): acota el tamaño del PDF.
+pub const MAX_ETIQUETAS: u32 = 5000;
+/// Máximo de rótulos por línea (más estrecharía las barras más de lo que lee un lector).
+pub const MAX_ROTULOS_POR_FILA: u32 = 6;
+
+/// Qué rótulos imprimir: la serie `prefijo` + número y cuántos ejemplares de cada uno.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaqueteRotulos {
+    /// Letras que anteceden al número (`ASM`).
+    pub prefijo: String,
+    /// Primer número de la serie.
+    pub desde: u32,
+    /// Cuántos números distintos (1 a [`MAX_ROTULOS`]).
+    pub cantidad: u32,
+    /// Ejemplares idénticos de cada número: se entrega uno por pregunta que se vota en papel
+    /// (1 a [`MAX_COPIAS_ROTULO`]).
+    pub copias: u32,
+    /// Rótulos por línea (1 a [`MAX_ROTULOS_POR_FILA`]); cada número empieza en una línea nueva.
+    pub por_fila: u32,
+}
 
 fn hora(t: chrono::DateTime<chrono::Utc>, tz: Tz) -> String {
     hora_local(t, tz)
@@ -396,20 +418,22 @@ where
     tx.actas_publicadas().await
 }
 
-/// PDF con rótulos genéricos numerados (`prefijo` + número) en Code 128 para imprimir.
+/// PDF con rótulos genéricos numerados (`prefijo` + número) en Code 128 para imprimir, con los
+/// ejemplares de cada número que pida el paquete (uno por pregunta votada en papel) y los que
+/// quepan por línea. No depende del estado de la reunión: se puede imprimir desde la convocatoria.
 ///
 /// # Errors
 ///
 /// [`AppError::SinPermiso`] sin `asambleas.registrar`; [`AppError::Validacion`] si la
-/// cantidad no está entre 1 y [`MAX_ROTULOS`] o los códigos no son válidos.
+/// cantidad no está entre 1 y [`MAX_ROTULOS`], los ejemplares entre 1 y
+/// [`MAX_COPIAS_ROTULO`], los de cada línea entre 1 y [`MAX_ROTULOS_POR_FILA`], el total pasa de
+/// [`MAX_ETIQUETAS`] o los códigos no son válidos.
 pub async fn hoja_rotulos<U, G>(
     unidad: &U,
     generador: &G,
     reloj: &impl Reloj,
     ctx: &Contexto,
-    prefijo: &str,
-    desde: u32,
-    cantidad: u32,
+    paquete: &PaqueteRotulos,
 ) -> AppResult<Vec<u8>>
 where
     U: UnidadDeTrabajo,
@@ -417,9 +441,32 @@ where
     G: GeneradorActas,
 {
     ctx.exigir(Permiso::AsambleasRegistrar)?;
+    let PaqueteRotulos {
+        prefijo,
+        desde,
+        cantidad,
+        copias,
+        por_fila,
+    } = paquete;
+    let (desde, cantidad, copias, por_fila) = (*desde, *cantidad, *copias, *por_fila);
     if !(1..=MAX_ROTULOS).contains(&cantidad) {
         return Err(AppError::Validacion(format!(
             "de 1 a {MAX_ROTULOS} rótulos por hoja"
+        )));
+    }
+    if !(1..=MAX_COPIAS_ROTULO).contains(&copias) {
+        return Err(AppError::Validacion(format!(
+            "de 1 a {MAX_COPIAS_ROTULO} ejemplares de cada rótulo"
+        )));
+    }
+    if !(1..=MAX_ROTULOS_POR_FILA).contains(&por_fila) {
+        return Err(AppError::Validacion(format!(
+            "de 1 a {MAX_ROTULOS_POR_FILA} rótulos por línea"
+        )));
+    }
+    if cantidad.saturating_mul(copias) > MAX_ETIQUETAS {
+        return Err(AppError::Validacion(format!(
+            "la hoja pasa de {MAX_ETIQUETAS} rótulos ({cantidad} números × {copias} ejemplares): imprima por partes"
         )));
     }
     let titulo = {
@@ -430,7 +477,14 @@ where
     let codigos = (desde..desde.saturating_add(cantidad))
         .map(|n| domain::CodigoRotulo::numerado(prefijo, n, digitos).map(|c| c.as_str().to_owned()))
         .collect::<Result<Vec<_>, _>>()?;
-    generador.rotulos(&HojaRotulos { titulo, codigos }).await
+    generador
+        .rotulos(&HojaRotulos {
+            titulo,
+            codigos,
+            copias,
+            por_fila,
+        })
+        .await
 }
 
 /// Planilla de asistencia para firmar en la sala, con el padrón fijado al convocar. Lleva

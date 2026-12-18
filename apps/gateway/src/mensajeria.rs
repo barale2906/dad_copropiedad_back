@@ -13,15 +13,31 @@ use tokio::{sync::Mutex, time::Instant};
 /// Límite de Meta por número emisor (AGENTS.md §9).
 pub const MENSAJES_POR_SEGUNDO: u32 = 80;
 
-/// Espaciado mínimo entre envíos de una misma línea.
-#[derive(Debug, Default)]
+/// Espaciado mínimo entre envíos de una misma clave (línea de WhatsApp, canal de correo…).
+#[derive(Debug)]
 pub struct Ritmo {
+    intervalo: Duration,
     proximo: Mutex<HashMap<String, Instant>>,
 }
 
+impl Default for Ritmo {
+    /// El de Meta: [`MENSAJES_POR_SEGUNDO`] por línea.
+    fn default() -> Self {
+        Self::con_intervalo(Duration::from_secs(1) / MENSAJES_POR_SEGUNDO)
+    }
+}
+
 impl Ritmo {
-    fn intervalo() -> Duration {
-        Duration::from_secs(1) / MENSAJES_POR_SEGUNDO
+    /// Ritmo con un intervalo mínimo entre envíos consecutivos.
+    pub fn con_intervalo(intervalo: Duration) -> Self {
+        Self {
+            intervalo,
+            proximo: Mutex::default(),
+        }
+    }
+
+    fn intervalo(&self) -> Duration {
+        self.intervalo
     }
 
     /// Espera el turno de la línea y reserva el siguiente.
@@ -30,7 +46,7 @@ impl Ritmo {
             let mut proximo = self.proximo.lock().await;
             let ahora = Instant::now();
             let turno = proximo.get(linea).copied().unwrap_or(ahora).max(ahora);
-            proximo.insert(linea.to_owned(), turno + Self::intervalo());
+            proximo.insert(linea.to_owned(), turno + self.intervalo());
             turno
         };
         tokio::time::sleep_until(turno).await;
@@ -89,7 +105,7 @@ mod tests {
         for _ in 0..3 {
             ritmo.esperar_turno("A").await;
         }
-        assert_eq!(Instant::now() - inicio, Ritmo::intervalo() * 2);
+        assert_eq!(Instant::now() - inicio, ritmo.intervalo() * 2);
 
         let antes = Instant::now();
         ritmo.esperar_turno("B").await;

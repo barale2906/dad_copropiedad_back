@@ -42,6 +42,49 @@ async fn compilar(plantilla: &'static str, datos: serde_json::Value) -> AppResul
         .map_err(AppError::infra)?
 }
 
+/// Cómo se acomodan los rótulos según cuántos caben por línea: el ancho de las barras se ajusta
+/// para que el código más largo quepa en su celda. La hoja no cambia de orientación.
+struct DisposicionRotulos {
+    /// Ancho de la barra más fina, en milímetros.
+    modulo_mm: f64,
+    texto_pt: u32,
+}
+
+impl DisposicionRotulos {
+    /// Ancho mínimo de la barra fina que leen los lectores de código de barras (mm).
+    const MODULO_MINIMO_MM: f64 = 0.15;
+    /// Ancho máximo: más grueso no mejora la lectura y desperdicia la celda (mm).
+    const MODULO_MAXIMO_MM: f64 = 0.45;
+
+    fn calcular(por_fila: u32, rotulos: &[(String, Vec<u8>)]) -> AppResult<Self> {
+        let columnas = f64::from(por_fila.max(1));
+        // Carta vertical: 215.9 mm menos márgenes de 1 cm, separación y relleno de cada celda.
+        let (ancho_pagina, margenes, separacion, relleno) = (215.9, 20.0, 3.0, 5.0);
+        let celda = (ancho_pagina - margenes - separacion * (columnas - 1.0)) / columnas;
+        // Barras más las zonas de silencio de 10 módulos a cada lado.
+        let modulos = rotulos
+            .iter()
+            .map(|(_, m)| m.iter().map(|&w| u32::from(w)).sum::<u32>())
+            .max()
+            .unwrap_or(0);
+        let modulo_mm =
+            ((celda - relleno) / (f64::from(modulos) + 20.0)).min(Self::MODULO_MAXIMO_MM);
+        if modulo_mm < Self::MODULO_MINIMO_MM {
+            return Err(AppError::Validacion(format!(
+                "con {por_fila} rótulos por línea las barras quedan muy finas para leerse: use menos por línea o un prefijo más corto"
+            )));
+        }
+        Ok(Self {
+            modulo_mm,
+            texto_pt: match por_fila {
+                0..=3 => 12,
+                4 => 11,
+                _ => 9,
+            },
+        })
+    }
+}
+
 impl GeneradorActas for GeneradorTypst {
     async fn generar(&self, datos: &DatosActa) -> AppResult<Vec<u8>> {
         compilar(
@@ -52,20 +95,42 @@ impl GeneradorActas for GeneradorTypst {
     }
 
     async fn rotulos(&self, hoja: &HojaRotulos) -> AppResult<Vec<u8>> {
-        let rotulos: Vec<_> = hoja
+        let rotulos: Vec<(String, Vec<u8>)> = hoja
             .codigos
             .iter()
             .map(|c| {
-                code128::modulos(c)
-                    .map(|m| json!({ "codigo": c, "modulos": m }))
-                    .ok_or_else(|| {
-                        AppError::Validacion(format!("«{c}» no se puede codificar en Code 128"))
-                    })
+                code128::modulos(c).map(|m| (c.clone(), m)).ok_or_else(|| {
+                    AppError::Validacion(format!("«{c}» no se puede codificar en Code 128"))
+                })
             })
             .collect::<AppResult<_>>()?;
+        let disposicion = DisposicionRotulos::calcular(hoja.por_fila, &rotulos)?;
+        // Cada código se repite `copias` veces y empieza en una línea nueva: quien vota en papel
+        // recibe todos los ejemplares de su número juntos (uno por pregunta).
+        let por_fila = hoja.por_fila.max(1) as usize;
+        let copias = hoja.copias.max(1) as usize;
+        let lineas = copias.div_ceil(por_fila);
+        let celdas: Vec<serde_json::Value> = rotulos
+            .iter()
+            .flat_map(|(codigo, modulos)| {
+                (0..lineas * por_fila).map(move |i| {
+                    if i < copias {
+                        json!({ "codigo": codigo, "modulos": modulos })
+                    } else {
+                        serde_json::Value::Null
+                    }
+                })
+            })
+            .collect();
         compilar(
             PLANTILLA_ROTULOS,
-            json!({ "titulo": hoja.titulo, "rotulos": rotulos }),
+            json!({
+                "titulo": hoja.titulo,
+                "celdas": celdas,
+                "por_fila": por_fila,
+                "modulo_mm": disposicion.modulo_mm,
+                "texto_pt": disposicion.texto_pt,
+            }),
         )
         .await
     }
@@ -202,9 +267,78 @@ mod tests {
         let hoja = HojaRotulos {
             titulo: "Conjunto Alameda".into(),
             codigos: (1..=30).map(|i| format!("R-{i:04}")).collect(),
+            copias: 1,
+            por_fila: 3,
         };
         let pdf = GeneradorTypst.rotulos(&hoja).await.expect("compila");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// Páginas de un PDF: el `/Count` del árbol de páginas (el mayor, por si hay subárboles).
+    fn paginas(pdf: &[u8]) -> usize {
+        String::from_utf8_lossy(pdf)
+            .split("/Type/Pages/Count ")
+            .skip(1)
+            .filter_map(|t| t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn cada_numero_empieza_en_una_linea_nueva_y_los_ejemplares_ocupan_la_linea() {
+        let hoja = |copias, por_fila| HojaRotulos {
+            titulo: "Conjunto Alameda".into(),
+            codigos: (1..=60).map(|i| format!("ASM{i:04}")).collect(),
+            copias,
+            por_fila,
+        };
+        // 6 ejemplares en líneas de 6: 60 líneas (una por número).
+        let en_una_linea = GeneradorTypst.rotulos(&hoja(6, 6)).await.expect("compila");
+        // 6 ejemplares en líneas de 3: dos líneas por número (120 líneas).
+        let en_dos = GeneradorTypst.rotulos(&hoja(6, 3)).await.expect("compila");
+        let una_copia = GeneradorTypst.rotulos(&hoja(1, 3)).await.expect("compila");
+
+        assert!(
+            paginas(&en_dos) > paginas(&en_una_linea),
+            "dos líneas por número ocupan más hoja"
+        );
+        assert_eq!(
+            paginas(&en_una_linea),
+            paginas(&una_copia),
+            "con uno o seis ejemplares por línea, un número ocupa una línea"
+        );
+    }
+
+    #[tokio::test]
+    async fn seis_por_linea_caben_con_un_codigo_habitual_sin_girar_la_hoja() {
+        let hoja = HojaRotulos {
+            titulo: "x".into(),
+            codigos: (1..=3).map(|i| format!("ASM{i:04}")).collect(),
+            copias: 6,
+            por_fila: 6,
+        };
+        let pdf = GeneradorTypst.rotulos(&hoja).await.expect("compila");
+        // Tres números en una línea cada uno: una sola hoja vertical (carta: 612 × 792 pt).
+        assert_eq!(paginas(&pdf), 1);
+        let sin_espacios: String = String::from_utf8_lossy(&pdf)
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(sin_espacios.contains("/MediaBox[00612792]"));
+    }
+
+    #[tokio::test]
+    async fn con_demasiados_por_linea_las_barras_quedan_ilegibles_y_se_rechaza() {
+        let hoja = HojaRotulos {
+            titulo: "x".into(),
+            codigos: vec!["ASM0001-LARGO-123456".into()],
+            copias: 6,
+            por_fila: 6,
+        };
+        assert!(matches!(
+            GeneradorTypst.rotulos(&hoja).await,
+            Err(AppError::Validacion(m)) if m.contains("menos por línea")
+        ));
     }
 
     #[tokio::test]
@@ -212,6 +346,8 @@ mod tests {
         let hoja = HojaRotulos {
             titulo: "x".into(),
             codigos: vec!["Ñ".into()],
+            copias: 1,
+            por_fila: 3,
         };
         assert!(matches!(
             GeneradorTypst.rotulos(&hoja).await,

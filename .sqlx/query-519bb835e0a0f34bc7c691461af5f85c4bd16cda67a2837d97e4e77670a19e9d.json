@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,\n                      matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,\n                      coeficiente\n               FROM bienes_privados\n               WHERE ($1::uuid IS NULL OR id > $1)\n                 AND ($2 OR activo)\n                 AND ($3::text IS NULL OR tipo = $3)\n                 AND ($4::uuid IS NULL OR agrupacion_id = $4)\n                 AND ($5::text IS NULL OR normalizar(codigo) LIKE normalizar($5) ESCAPE '\\')\n               ORDER BY id\n               LIMIT $6",
+  "query": "SELECT id, codigo, tipo, agrupacion_id, numero, piso, area_privada_m2,\n                    matricula_inmobiliaria, cedula_catastral, uso, activo, bien_principal_id,\n                    coeficiente\n             FROM bienes_privados ORDER BY clave_natural(codigo), id",
   "describe": {
     "columns": [
       {
@@ -148,14 +148,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid",
-        "Bool",
-        "Text",
-        "Uuid",
-        "Text",
-        "Int8"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -173,5 +166,5 @@
       true
     ]
   },
-  "hash": "93161843108f8a6b185897000db5acdd1ef063852eeb41b10cada7817bde16d3"
+  "hash": "519bb835e0a0f34bc7c691461af5f85c4bd16cda67a2837d97e4e77670a19e9d"
 }

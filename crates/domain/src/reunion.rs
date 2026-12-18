@@ -330,6 +330,83 @@ pub fn fecha_derecho_propio(fin_periodo: NaiveDate) -> Option<NaiveDateTime> {
     Some(dia.and_time(HORA_LEGAL))
 }
 
+/// Punto del orden del día que se carga solo al crear una asamblea ordinaria.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PuntoEstandar {
+    /// Título del punto.
+    pub titulo: String,
+    /// Aclaración que acompaña al punto, si la tiene.
+    pub descripcion: Option<String>,
+}
+
+/// Orden del día habitual de una asamblea ordinaria (art. 39 de la Ley 675).
+///
+/// Los puntos que nombran un año lo toman de `anio_asamblea` (el de la fecha de la reunión):
+/// los estados financieros son los del cierre del año anterior y el presupuesto, el del año de
+/// la asamblea. Es solo el punto de partida: la administración puede editarlo mientras la
+/// reunión esté en borrador.
+pub fn orden_del_dia_ordinaria(anio_asamblea: i32) -> Vec<PuntoEstandar> {
+    let punto = |titulo: String, descripcion: Option<&str>| PuntoEstandar {
+        titulo,
+        descripcion: descripcion.map(str::to_owned),
+    };
+    vec![
+        punto(
+            "Instalación de Asamblea y Registro de Propietarios".into(),
+            None,
+        ),
+        punto("Verificación del quórum".into(), None),
+        punto(
+            "Postulación y designación del presidente y secretario de la Asamblea".into(),
+            None,
+        ),
+        punto("Lectura y aprobación del orden del día".into(), None),
+        punto(
+            "Lectura y aprobación del reglamento de la asamblea".into(),
+            None,
+        ),
+        punto("Dictamen del Revisor Fiscal".into(), None),
+        punto(
+            "Nombramiento de la comisión verificadora del acta de la presente Asamblea".into(),
+            None,
+        ),
+        punto(
+            "Informe de la Administración y del Consejo de Administración".into(),
+            None,
+        ),
+        punto(
+            format!(
+                "Presentación, análisis y aprobación de los estados financieros al 31 de diciembre de {}",
+                anio_asamblea - 1
+            ),
+            None,
+        ),
+        punto(
+            format!("Presentación y aprobación del presupuesto del año {anio_asamblea}"),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Consejo de Administración".into(),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Comité de Convivencia".into(),
+            None,
+        ),
+        punto(
+            "Postulación, nombramiento y elección del Revisor Fiscal".into(),
+            None,
+        ),
+        punto(
+            "Proposiciones y varios".into(),
+            Some(
+                "Los copropietarios que tengan propuestas para incluir deben pasarlas por escrito a la Administración dentro del plazo que fije la convocatoria.",
+            ),
+        ),
+        punto("Verificación del quórum".into(), None),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::EstadoReunion::*;
@@ -464,6 +541,26 @@ mod tests {
             EstadoPunto::Terminado
                 .transicionar(EstadoPunto::EnCurso)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn orden_del_dia_ordinaria_toma_los_anios_de_la_fecha_de_la_asamblea() {
+        let puntos = orden_del_dia_ordinaria(2026);
+        assert_eq!(puntos.len(), 15);
+        assert_eq!(
+            puntos[0].titulo,
+            "Instalación de Asamblea y Registro de Propietarios"
+        );
+        assert!(puntos[8].titulo.ends_with("al 31 de diciembre de 2025"));
+        assert!(puntos[9].titulo.ends_with("presupuesto del año 2026"));
+        assert!(puntos[13].descripcion.is_some());
+        assert!(puntos.iter().all(|p| p.titulo.chars().count() <= 300));
+        assert!(
+            puntos
+                .iter()
+                .filter_map(|p| p.descripcion.as_ref())
+                .all(|d| d.chars().count() <= 4000)
         );
     }
 }

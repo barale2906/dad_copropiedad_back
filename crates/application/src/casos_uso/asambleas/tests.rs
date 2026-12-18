@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use domain::{
     BienPrivadoId, Canal, CargoEleccion, ClaveIdempotencia, CodigoBienPrivado, CodigoRotulo,
-    Coeficiente, ConjuntoPermisos, Convocatoria, CuentaId, Decision, EfectoMora, EstadoReunion,
-    MetodoRegistro, Modalidad, Modulo, MotivoSalida, OpcionId, Permiso, PersonaId, Porcentaje,
-    PreguntaId, ReglaMayoria, ReunionId, Telefono, TenantId, TipoBienPrivado, TipoPersona,
-    TipoPregunta, TipoReunion, TipoTitularidad, TipoVoto, TitularidadId, UsoBienPrivado,
+    Coeficiente, ConjuntoPermisos, Convocatoria, CuentaId, Decision, DireccionCorreo, EfectoMora,
+    EstadoReunion, MetodoRegistro, Modalidad, Modulo, MotivoSalida, OpcionId, Permiso, PersonaId,
+    Porcentaje, PreguntaId, ReglaMayoria, ReunionId, Telefono, TenantId, TipoBienPrivado,
+    TipoPersona, TipoPregunta, TipoReunion, TipoTitularidad, TipoVoto, TitularidadId,
+    UsoBienPrivado,
 };
 use rust_decimal::{Decimal, dec};
 
@@ -19,8 +20,9 @@ use super::{
     },
     reuniones::{
         DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
-        constancias_convocatoria, convocar, convocar_segunda, crear_reunion, guardar_punto,
-        instalar, reenviar_convocatoria,
+        confirmar_recibo_convocatoria, constancias_convocatoria, convocar, convocar_segunda,
+        crear_reunion, eliminar_punto, guardar_punto, instalar, reenviar_convocatoria,
+        ver_recibo_convocatoria, ver_reunion,
     },
     votaciones::{
         DefinicionPregunta, NuevaOpcion, SolicitudVoto, Votante, abrir_pregunta, aplicar_eleccion,
@@ -166,20 +168,6 @@ async fn en_registro_modalidad(
     let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, nueva(modalidad, config))
         .await
         .expect("crea");
-    guardar_punto(
-        &e.unidad,
-        &reloj(),
-        &e.ctx,
-        r.id,
-        None,
-        DatosPunto {
-            orden: 1,
-            titulo: "Verificación del quórum".into(),
-            descripcion: None,
-        },
-    )
-    .await
-    .expect("punto");
     convocar(
         &e.unidad,
         &reloj(),
@@ -328,28 +316,13 @@ async fn convocar_toma_el_padron_y_deja_constancia_de_cada_envio() {
     )));
 }
 
-/// Crea una ordinaria presencial para dentro de `en` y con un punto en el orden del día.
+/// Crea una ordinaria presencial para dentro de `en` (con el orden del día estándar).
 async fn borrador_con_punto(e: &Entorno, en: Duration) -> Reunion {
     let mut n = nueva(Modalidad::Presencial, ConfiguracionReunion::default());
     n.fecha_programada = ahora() + en;
-    let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+    crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
         .await
-        .expect("crea");
-    guardar_punto(
-        &e.unidad,
-        &reloj(),
-        &e.ctx,
-        r.id,
-        None,
-        DatosPunto {
-            orden: 1,
-            titulo: "Quórum".into(),
-            descripcion: None,
-        },
-    )
-    .await
-    .expect("punto");
-    r
+        .expect("crea")
 }
 
 #[tokio::test]
@@ -392,6 +365,15 @@ async fn no_convoca_una_reunion_con_fecha_pasada_ni_sin_orden_del_dia() {
     )
     .await
     .expect("crea");
+    let cargados = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("ve")
+        .puntos;
+    for punto in cargados {
+        eliminar_punto(&e.unidad, &reloj(), &e.ctx, r.id, punto.id)
+            .await
+            .expect("quita");
+    }
     let err = convocar(
         &e.unidad,
         &reloj(),
@@ -431,9 +413,16 @@ async fn reenvia_la_convocatoria_a_los_representantes_del_padron() {
         constancias.len() as u32,
         2 * (primera.envios_whatsapp + primera.envios_correo)
     );
+    assert!(
+        constancias
+            .iter()
+            .all(|c| !c.codigos_bienes.is_empty() && c.codigos_bienes[0].starts_with("T1-")),
+        "cada constancia identifica a la persona con los códigos de sus bienes"
+    );
     let ninguno = EnvioConvocatoriaOpciones {
         whatsapp: false,
         correo: false,
+        url_web: None,
     };
     let err = reenviar_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id, ninguno).await;
     assert!(matches!(err, Err(AppError::Validacion(_))));
@@ -1401,4 +1390,186 @@ fn opciones_de_texto_entiende_numeros_y_si_no() {
     assert_eq!(o(&p, "no"), Some(ids(&[1])));
     assert_eq!(o(&p, "9"), None);
     assert_eq!(o(&p, "hola"), None);
+}
+
+#[tokio::test]
+async fn la_ordinaria_nace_con_el_orden_del_dia_estandar_del_anio_de_la_asamblea() {
+    let e = entorno();
+    let r = crear_reunion(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+    )
+    .await
+    .expect("crea");
+
+    let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("ve")
+        .puntos;
+    assert_eq!(puntos.len(), 15);
+    assert!(
+        puntos
+            .iter()
+            .enumerate()
+            .all(|(i, p)| usize::from(p.orden) == i + 1)
+    );
+    assert!(puntos[8].titulo.ends_with("al 31 de diciembre de 2025"));
+    assert!(puntos[9].titulo.ends_with("presupuesto del año 2026"));
+
+    // Sigue siendo editable en borrador: se quita un punto y se agrega otro.
+    eliminar_punto(&e.unidad, &reloj(), &e.ctx, r.id, puntos[14].id)
+        .await
+        .expect("quita");
+    guardar_punto(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        r.id,
+        None,
+        DatosPunto {
+            orden: 15,
+            titulo: "Cierre".into(),
+            descripcion: None,
+        },
+    )
+    .await
+    .expect("agrega");
+}
+
+#[tokio::test]
+async fn solo_la_ordinaria_que_se_reune_carga_el_orden_del_dia_estandar() {
+    let e = entorno();
+    let mut extraordinaria = nueva(Modalidad::Presencial, ConfiguracionReunion::default());
+    extraordinaria.tipo = TipoReunion::Extraordinaria;
+    let mut escrita = nueva(Modalidad::Escrita, ConfiguracionReunion::default());
+    escrita.plazo_respuesta = Some(escrita.fecha_programada + Duration::days(10));
+
+    for n in [extraordinaria, escrita] {
+        let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+            .await
+            .expect("crea");
+        let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("ve")
+            .puntos;
+        assert!(puntos.is_empty());
+    }
+}
+
+/// Texto de los correos de convocatoria encolados.
+fn correos(e: &Entorno) -> Vec<String> {
+    e.unidad
+        .outbox()
+        .into_iter()
+        .filter_map(|(_, ev)| match ev.mensaje {
+            MensajeOutbox::Correo(c) => Some(c.texto),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Token del enlace de recibido que trae un correo.
+fn token_del_correo(texto: &str) -> String {
+    texto
+        .split("#t=")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .expect("el correo trae el enlace")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn el_correo_lleva_un_enlace_de_recibido_que_se_confirma_una_sola_vez() {
+    let e = entorno();
+    e.unidad.con_datos(|d| {
+        for (i, p) in d.personas.iter_mut().enumerate() {
+            p.correo = Some(DireccionCorreo::new(&format!("dueno{i}@ph.co")).expect("correo"));
+        }
+    });
+    let r = borrador_con_punto(&e, Duration::days(20)).await;
+    let envio = EnvioConvocatoriaOpciones {
+        url_web: Some("https://app.dad.co"),
+        ..EnvioConvocatoriaOpciones::default()
+    };
+    let enviada = convocar(&e.unidad, &reloj(), &e.ctx, r.id, envio)
+        .await
+        .expect("convoca");
+    assert!(enviada.envios_correo > 0);
+
+    let textos = correos(&e);
+    let enlace = format!(
+        "https://app.dad.co/recibido/{}#t=",
+        e.ctx.tenant_id.as_uuid()
+    );
+    assert!(textos.iter().all(|t| t.contains(&enlace)));
+    let tokens: std::collections::BTreeSet<_> =
+        textos.iter().map(|t| token_del_correo(t)).collect();
+    assert_eq!(
+        tokens.len(),
+        textos.len(),
+        "cada correo trae su propio enlace"
+    );
+    let token = token_del_correo(&textos[0]);
+
+    // Abrir el enlace no confirma nada: solo muestra la convocatoria.
+    let visto = ver_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, &token)
+        .await
+        .expect("ve");
+    assert_eq!(visto.reunion.id, r.id);
+    assert_eq!(visto.copropiedad, "PH en memoria");
+    assert!(visto.recibido_en.is_none());
+
+    let primera = confirmar_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, &token)
+        .await
+        .expect("confirma");
+    assert_eq!(primera.recibido_en, Some(ahora()));
+    let tarde = RelojFijo(ahora() + Duration::hours(5));
+    let repetida = confirmar_recibo_convocatoria(&e.unidad, &tarde, &e.ctx, &token)
+        .await
+        .expect("idempotente");
+    assert_eq!(
+        repetida.recibido_en,
+        Some(ahora()),
+        "conserva la primera fecha"
+    );
+
+    let constancias = constancias_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("constancias");
+    assert_eq!(
+        constancias
+            .iter()
+            .filter(|c| c.recibido_en.is_some())
+            .count(),
+        1,
+        "solo quien confirmó figura como recibido"
+    );
+}
+
+#[tokio::test]
+async fn sin_direccion_web_el_correo_sale_sin_enlace_y_un_token_ajeno_se_rechaza() {
+    let e = entorno();
+    e.unidad.con_datos(|d| {
+        for p in &mut d.personas {
+            p.correo = Some(DireccionCorreo::new("dueno@ph.co").expect("correo"));
+        }
+    });
+    let r = borrador_con_punto(&e, Duration::days(20)).await;
+    convocar(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        r.id,
+        EnvioConvocatoriaOpciones::default(),
+    )
+    .await
+    .expect("convoca");
+
+    assert!(correos(&e).iter().all(|t| !t.contains("#t=")));
+    let err = confirmar_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, "token-inventado").await;
+    assert!(matches!(err, Err(AppError::NoAutenticado)));
+    let err = ver_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, "token-inventado").await;
+    assert!(matches!(err, Err(AppError::NoAutenticado)));
 }

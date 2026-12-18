@@ -379,7 +379,7 @@
         "tags": [
           "plataforma"
         ],
-        "summary": "Termina un módulo en una copropiedad desde ahora; el historial de periodos se conserva.",
+        "summary": "Termina un módulo en una copropiedad desde ahora; el historial de periodos se conserva.\nEl de asambleas no termina con una reunión convocada, en registro, instalada o suspendida.",
         "operationId": "plataforma_terminar_modulo",
         "parameters": [
           {
@@ -425,6 +425,16 @@
           },
           "403": {
             "description": "Sin `plataforma.modulos.gestionar`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asambleas con una reunión programada o en curso: se cierra o cancela antes (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29200,6 +29210,7 @@
           "asambleas"
         ],
         "summary": "Crea una reunión en borrador con su configuración (poderes, mora, base de cómputo).",
+        "description": "Una asamblea **ordinaria** que se reúne (no la consulta por escrito) nace con el orden del día\nhabitual de 15 puntos, con los años según su fecha; se edita mientras esté en borrador.\nLa extraordinaria nace sin puntos.",
         "operationId": "asambleas_crear",
         "parameters": [
           {
@@ -33250,7 +33261,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir).",
+        "summary": "Hoja de rótulos genéricos numerados en Code 128 (PDF para imprimir), con los ejemplares de\ncada número y los que quepan por línea. No depende del estado de la reunión.",
         "operationId": "asambleas_rotulos",
         "parameters": [
           {
@@ -33321,7 +33332,7 @@
             }
           },
           "422": {
-            "description": "Cantidad o prefijo inválidos (`validacion`)",
+            "description": "Cantidad, ejemplares, rótulos por línea, total o prefijo inválidos (o barras demasiado finas para tantos por línea) (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34048,6 +34059,128 @@
           },
           "409": {
             "description": "Ya votó (`ya_voto`) o la pregunta cerró (`conflicto_estado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Demasiadas peticiones desde esta IP (`demasiadas_peticiones`, cabecera `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/recibo-convocatoria": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "La convocatoria a la que corresponde el enlace del correo y si ya se confirmó.",
+        "operationId": "asambleas_ver_recibo_convocatoria",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Recibo",
+            "in": "header",
+            "description": "Token del enlace personal del correo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Convocatoria del enlace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReciboConvocatoriaRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Demasiadas peticiones desde esta IP (`demasiadas_peticiones`, cabecera `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Confirma que la persona recibió la convocatoria. Idempotente: conserva la primera fecha.",
+        "operationId": "asambleas_confirmar_recibo_convocatoria",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Recibo",
+            "in": "header",
+            "description": "Token del enlace personal del correo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recibo confirmado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReciboConvocatoriaRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido (`no_autenticado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -65465,6 +65598,7 @@
         "required": [
           "persona_id",
           "nombre",
+          "codigos_bienes",
           "canal",
           "estado_envio"
         ],
@@ -65476,13 +65610,24 @@
           "nombre": {
             "type": "string"
           },
+          "codigos_bienes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Códigos de los bienes privados que representa la persona en el padrón (por ejemplo\n`T1-101`), para identificarla sin depender del nombre.",
+            "example": [
+              "T1-101",
+              "T1-102"
+            ]
+          },
           "canal": {
             "$ref": "#/components/schemas/CanalConvocatoria",
             "description": "`whatsapp` o `correo`."
           },
           "estado_envio": {
             "type": "string",
-            "description": "`pendiente`, `enviado` o `fallido`."
+            "description": "`pendiente` (en cola), `enviado` (el servidor de correo o WhatsApp lo aceptó) o\n`fallido`. El correo no tiene acuse de lectura: su prueba es `enviado` con `enviado_en`."
           },
           "acuse": {
             "type": [
@@ -65497,6 +65642,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "recibido_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Solo en correo: cuándo la persona confirmó con el enlace del correo que recibió la\nconvocatoria; `null` si todavía no (o si el correo salió sin enlace)."
           }
         }
       },
@@ -86087,6 +86240,57 @@
           }
         }
       },
+      "ReciboConvocatoriaRespuesta": {
+        "type": "object",
+        "description": "Lo que ve la persona al abrir el enlace del correo.",
+        "required": [
+          "copropiedad",
+          "titulo",
+          "tipo",
+          "modalidad",
+          "fecha_programada"
+        ],
+        "properties": {
+          "copropiedad": {
+            "type": "string",
+            "description": "Copropiedad que convoca."
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoReunion"
+          },
+          "modalidad": {
+            "$ref": "#/components/schemas/Modalidad"
+          },
+          "fecha_programada": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lugar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enlace_video": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Enlace de la reunión virtual, si la hay."
+          },
+          "recibido_en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Cuándo confirmó que recibió la convocatoria; `null` si todavía no."
+          }
+        }
+      },
       "ReciboNoIdentificadoPeticion": {
         "type": "object",
         "description": "Recibo no identificado desde un crédito del extracto.",
@@ -88521,6 +88725,26 @@
             "type": "integer",
             "format": "int32",
             "example": 300,
+            "minimum": 0
+          },
+          "copias": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ejemplares idénticos de cada número, uno por pregunta que se vote en papel (1 a 20; por\nomisión 1). Salen juntos: se recorta la tira de cada persona.",
+            "example": 4,
+            "minimum": 0
+          },
+          "por_fila": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Rótulos por línea (1 a 6; por omisión, los ejemplares de cada número: una línea por\nnúmero). De ello depende el ancho de las barras. Cada número empieza en una línea nueva.",
+            "example": 6,
             "minimum": 0
           }
         }

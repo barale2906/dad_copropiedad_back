@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,\n                      (m.bien_privado_id IS NOT NULL) AS \"moroso!\"\n               FROM padron_reunion pr\n               JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id\n               LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id\n                                          AND m.bien_privado_id = pr.bien_privado_id\n               WHERE pr.reunion_id = $1\n               ORDER BY normalizar(b.codigo), pr.bien_privado_id",
+  "query": "SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,\n                      (m.bien_privado_id IS NOT NULL) AS \"moroso!\"\n               FROM padron_reunion pr\n               JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id\n               LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id\n                                          AND m.bien_privado_id = pr.bien_privado_id\n               WHERE pr.reunion_id = $1\n               ORDER BY clave_natural(b.codigo), pr.bien_privado_id",
   "describe": {
     "columns": [
       {
@@ -67,5 +67,5 @@
       null
     ]
   },
-  "hash": "c4ec1fb18025072bb1de3f3da43445766b35b61427fc9f74dbe13b199750fab5"
+  "hash": "8c2c6bfbf7d260c488392d6df788df83b15fefd109d159f1f2dd0ba353d8590b"
 }

@@ -924,7 +924,7 @@ where
         total.sumar(tramo, o.saldo);
     }
     let mut filas: Vec<EdadesBien> = por_bien.into_values().collect();
-    filas.sort_by(|a, b| a.codigo.cmp(&b.codigo));
+    filas.sort_by(|a, b| domain::orden_natural::comparar_codigos(&a.codigo, &b.codigo));
     Ok((filas, total))
 }
 

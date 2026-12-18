@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE recibos_convocatoria SET confirmado_en = $2\n             WHERE token_hash = $1 AND confirmado_en IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e233d79c9108202cd982f93cf3985298c54d66002e14737b5beb5d5fdc0247a"
+}

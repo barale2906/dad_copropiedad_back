@@ -37,6 +37,9 @@ pub struct AppState {
     /// `REGISTRO_ABIERTO`: `new` lo deja **abierto** (las pruebas crean cuentas así); `main` lo
     /// configura (cerrado por defecto).
     pub registro_abierto: bool,
+    /// `WEB_URL_PUBLICA`: dirección de la web para los enlaces de los correos. `new` usa la de
+    /// desarrollo; `main` la configura (`None` = correos sin enlaces a la web).
+    pub url_web: Option<String>,
     /// Actas y hojas de rótulos en PDF (Typst).
     pub actas: GeneradorTypst,
     /// Tableros en vivo de las asambleas (WebSocket).
@@ -99,6 +102,7 @@ impl AppState {
             planillas: LectorCsvXlsx,
             plataforma_exige_segundo_factor,
             registro_abierto: true,
+            url_web: Some("http://localhost:5173".into()),
             actas: GeneradorTypst,
             en_vivo: Arc::new(crate::en_vivo::EnVivo::new()),
             firma_qr: Arc::new(firma_qr),

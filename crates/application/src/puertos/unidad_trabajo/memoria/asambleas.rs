@@ -3,6 +3,7 @@
 //! rótulo único, `UNIQUE (pregunta_id, bien_privado_id)` y el trigger `validar_participacion`.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::orden_natural::comparar_codigos;
 use domain::{
     ArchivoId, AsistenteId, BienPrivadoId, CalidadRepresentacion, CodigoRotulo, Coeficiente,
     Conteo, DominioError, EstadoActa, EstadoPregunta, EstadoReunion, Modalidad, MotivoSalida,
@@ -21,7 +22,7 @@ use crate::{
             Asistente, AsistenteNuevo, BienDeAsistente, BienPadron, BienParaPadron, BienPresente,
             CanalConvocatoria, CoincidenciaMesa, ConteoVotos, DetalleVoto, DocumentoReunion,
             EnvioConvocatoria, FotoQuorum, MensajesLinea, ParticipacionActa, Poder,
-            PreguntaGuardada, Presencia, PuntoOrden, Reunion,
+            PreguntaGuardada, Presencia, PuntoOrden, ReciboRegistrado, Reunion,
         },
         copropiedades::CargoVigente,
     },
@@ -46,6 +47,15 @@ pub struct VinculoMem {
     pub hasta: Option<DateTime<Utc>>,
 }
 
+/// Recibo de un correo de convocatoria en memoria.
+#[derive(Debug, Clone)]
+pub struct ReciboMem {
+    pub reunion: ReunionId,
+    pub persona: PersonaId,
+    pub token_hash: Vec<u8>,
+    pub confirmado_en: Option<DateTime<Utc>>,
+}
+
 /// Datos de asambleas en memoria.
 #[derive(Default, Clone)]
 pub struct DatosAsambleas {
@@ -67,6 +77,8 @@ pub struct DatosAsambleas {
     pub avisos_en_vivo: Vec<ReunionId>,
     pub outbox_reunion: Vec<(ReunionId, i64)>,
     pub envios: Vec<(ReunionId, PersonaId, CanalConvocatoria, i64)>,
+    /// Recibos de correo: (reunión, persona, hash del token, cuándo se confirmó).
+    pub recibos: Vec<ReciboMem>,
     pub cargos_vigentes: Vec<CargoVigente>,
     pub linea: Option<String>,
     pub siguiente_outbox: i64,
@@ -326,7 +338,7 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
                 moroso: self.es_moroso(reunion, b.bien_privado_id),
             })
             .collect();
-        v.sort_by(|a, b| a.codigo.cmp(&b.codigo));
+        v.sort_by(|a, b| comparar_codigos(&a.codigo, &b.codigo));
         Ok(v)
     }
 
@@ -998,6 +1010,49 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         Ok(())
     }
 
+    async fn registrar_recibo_convocatoria(
+        &mut self,
+        reunion: ReunionId,
+        persona: PersonaId,
+        _outbox_id: i64,
+        token_hash: &[u8],
+    ) -> AppResult<()> {
+        self.datos.asambleas.recibos.push(ReciboMem {
+            reunion,
+            persona,
+            token_hash: token_hash.to_vec(),
+            confirmado_en: None,
+        });
+        Ok(())
+    }
+
+    async fn recibo_por_token(&mut self, token_hash: &[u8]) -> AppResult<Option<ReciboRegistrado>> {
+        Ok(self
+            .a()
+            .recibos
+            .iter()
+            .find(|r| r.token_hash == token_hash)
+            .map(|r| ReciboRegistrado {
+                reunion_id: r.reunion,
+                persona_id: r.persona,
+                recibido_en: r.confirmado_en,
+            }))
+    }
+
+    async fn marcar_recibo(&mut self, token_hash: &[u8], ahora: DateTime<Utc>) -> AppResult<()> {
+        if let Some(r) = self
+            .datos
+            .asambleas
+            .recibos
+            .iter_mut()
+            .find(|r| r.token_hash == token_hash)
+            && r.confirmado_en.is_none()
+        {
+            r.confirmado_en = Some(ahora);
+        }
+        Ok(())
+    }
+
     async fn envios_convocatoria(
         &mut self,
         reunion: ReunionId,
@@ -1010,10 +1065,31 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             .map(|(_, p, c, _)| EnvioConvocatoria {
                 persona_id: *p,
                 nombre: String::new(),
+                codigos_bienes: {
+                    let mut codigos: Vec<String> = self
+                        .a()
+                        .padron
+                        .iter()
+                        .filter(|(r, b)| *r == reunion && b.representante == Some(*p))
+                        .map(|(_, b)| self.codigo(b.bien_privado_id))
+                        .collect();
+                    codigos.sort_by(|a, b| comparar_codigos(a, b));
+                    codigos
+                },
                 canal: *c,
                 estado_envio: "pendiente".into(),
                 acuse: None,
                 enviado_en: None,
+                recibido_en: if *c == CanalConvocatoria::Correo {
+                    self.a()
+                        .recibos
+                        .iter()
+                        .filter(|r| r.reunion == reunion && r.persona == *p)
+                        .filter_map(|r| r.confirmado_en)
+                        .min()
+                } else {
+                    None
+                },
             })
             .collect())
     }

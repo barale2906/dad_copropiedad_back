@@ -15,8 +15,8 @@ use application::{
         registro::{PersonaAsistente, PoderRecibido, RegistroAsistente, registrar_asistente},
         reportes::{costo_whatsapp, reporte_asistencia},
         reuniones::{
-            DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, convocar,
-            crear_reunion, guardar_punto, instalar,
+            EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro, constancias_convocatoria,
+            convocar, crear_reunion, instalar,
         },
         votaciones::{
             DefinicionPregunta, SolicitudVoto, Votante, abrir_pregunta, cerrar_pregunta,
@@ -150,21 +150,7 @@ async fn en_registro(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
     let r = crear_reunion(u, &RelojSistema, &p.ctx, nueva())
         .await
         .expect("crea");
-    guardar_punto(
-        u,
-        &RelojSistema,
-        &p.ctx,
-        r.id,
-        None,
-        DatosPunto {
-            orden: 1,
-            titulo: "Quórum".into(),
-            descripcion: None,
-        },
-    )
-    .await
-    .expect("punto");
-    convocar(
+    let enviada = convocar(
         u,
         &RelojSistema,
         &p.ctx,
@@ -173,6 +159,14 @@ async fn en_registro(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
     )
     .await
     .expect("convoca");
+    let constancias = constancias_convocatoria(u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("constancias");
+    assert_eq!(
+        constancias.len() as u32,
+        enviada.envios_whatsapp + enviada.envios_correo
+    );
+    assert!(constancias.iter().all(|c| !c.codigos_bienes.is_empty()));
     abrir_registro(u, &RelojSistema, &p.ctx, r.id)
         .await
         .expect("registro")

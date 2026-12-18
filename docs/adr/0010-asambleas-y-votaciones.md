@@ -121,3 +121,28 @@ convocatoria a los representantes del padrón y la planilla de firmas en PDF (co
 autorización de envío de información, que se recogen en papel), y la plataforma puede listar las
 asambleas de todos los clientes (`asambleas_plataforma`, `SECURITY DEFINER`, solo lectura) para
 hacerles seguimiento; la gestión sigue ocurriendo dentro de cada copropiedad.
+
+**2026-12-17: el orden del día de la ordinaria se carga solo.** Casi todas las ordinarias siguen
+el mismo orden del día, así que `crear_reunion` carga los 15 puntos habituales
+(`domain::reunion::orden_del_dia_ordinaria`) en la misma transacción. Los años salen de la fecha de
+la asamblea en la zona de la copropiedad (estados financieros del año anterior, presupuesto del año
+de la reunión). No aplica a la extraordinaria ni a la consulta por escrito. Sigue siendo editable en
+borrador (agregar, quitar, reordenar). El plazo para entregar proposiciones lo fija cada
+convocatoria, por eso el texto no trae una fecha.
+
+**2026-12-17: prueba de recibido del correo y códigos de bienes en las constancias.** El correo
+no tiene acuse de lectura (y un píxel de seguimiento es poco fiable y sensible bajo la Ley 1581),
+así que cada correo de convocatoria lleva un enlace personal (`recibos_convocatoria`, solo el hash
+del token, un enlace por correo; `WEB_URL_PUBLICA` arma la dirección). Abrirlo (`GET`) no confirma,
+porque los escáneres de correo abren los enlaces; el botón (`POST`, idempotente, conserva la primera
+fecha) sí. La constancia del correo trae `recibido_en` y todas traen `codigos_bienes` (los bienes
+que representa la persona). Los códigos de bienes se ordenan en orden natural (`clave_natural`)
+en todos los listados.
+
+**2026-12-17: remitente de los correos y ritmo.** La dirección que firma todo correo es la de la
+plataforma (`SMTP_REMITENTE`, con SPF/DKIM/DMARC); usar la de cada copropiedad sin su DNS lo
+haría fallar la autenticación. Lo que cambia por entidad es el nombre visible y el «Responder a»
+(`entidades.nombre` y `entidades.correo`, resueltos al despachar en `outbox_reclamar`; la entidad
+de la plataforma y los mensajes sin entidad salen con el nombre por defecto). El gateway limita
+el ritmo con `SMTP_MAX_POR_MINUTO` (20 por omisión) para no dañar la reputación de la IP con una
+ráfaga: las convocatorias grandes tardan más, pero el outbox conserva lo pendiente.

@@ -44,6 +44,7 @@ pub mod mayoria;
 pub mod modulo;
 pub mod nit;
 pub mod nomina;
+pub mod orden_natural;
 pub mod organizacion;
 pub mod parqueadero;
 pub mod permisos;

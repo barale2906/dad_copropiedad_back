@@ -81,6 +81,7 @@ where
         tx.encolar(EventoSaliente {
             prioridad: aviso.prioridad,
             mensaje: MensajeOutbox::Correo(CorreoSaliente {
+                remitente: None,
                 para: correo,
                 asunto: aviso.asunto.clone(),
                 texto: aviso.texto.clone(),
@@ -121,6 +122,7 @@ where
             tx.encolar(EventoSaliente {
                 prioridad: aviso.prioridad,
                 mensaje: MensajeOutbox::Correo(CorreoSaliente {
+                    remitente: None,
                     para: correo.clone(),
                     asunto: aviso.asunto.clone(),
                     texto: aviso.texto.clone(),

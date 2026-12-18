@@ -256,6 +256,7 @@ where
         tx.encolar(EventoSaliente {
             prioridad: PrioridadSalida::Evento,
             mensaje: MensajeOutbox::Correo(CorreoSaliente {
+                remitente: None,
                 para,
                 asunto: format!(
                     "Desprendible de nómina {} a {} · {nombre}",

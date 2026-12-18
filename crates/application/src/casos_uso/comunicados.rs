@@ -508,6 +508,7 @@ async fn enviar<T: TxComunicados>(
         }
         if let (true, Some(para)) = (canales.correo, correo) {
             let correo = CorreoSaliente {
+                remitente: None,
                 para,
                 asunto: format!("{ph}: {}", c.titulo),
                 texto: format!(

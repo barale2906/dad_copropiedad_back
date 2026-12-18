@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.bien_privado_id, b.codigo, p.coeficiente, p.canal, pe.nombre, p.apoderado_id,\n                    p.registrado_en\n             FROM participaciones p\n             JOIN bienes_privados b ON b.tenant_id = p.tenant_id AND b.id = p.bien_privado_id\n             JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por\n             WHERE p.pregunta_id = $1\n             ORDER BY normalizar(b.codigo), p.bien_privado_id",
+  "query": "SELECT p.bien_privado_id, b.codigo, p.coeficiente, p.canal, pe.nombre, p.apoderado_id,\n                    p.registrado_en\n             FROM participaciones p\n             JOIN bienes_privados b ON b.tenant_id = p.tenant_id AND b.id = p.bien_privado_id\n             JOIN personas pe ON pe.tenant_id = p.tenant_id AND pe.id = p.emitido_por\n             WHERE p.pregunta_id = $1\n             ORDER BY clave_natural(b.codigo), p.bien_privado_id",
   "describe": {
     "columns": [
       {
@@ -96,5 +96,5 @@
       false
     ]
   },
-  "hash": "1c1d7ece60b0828e613a0f19d0b53a3fe6ec70aabfae9d79ad190cb62998c22a"
+  "hash": "002f26ab71acd733518e987fcbba50ffb8be84b0725891ec626a218a45ef0204"
 }

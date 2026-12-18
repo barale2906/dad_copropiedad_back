@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reunion_id, persona_id, confirmado_en\n             FROM recibos_convocatoria WHERE token_hash = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reunion_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recibos_convocatoria",
+            "name": "reunion_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recibos_convocatoria",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "confirmado_en",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "recibos_convocatoria",
+            "name": "confirmado_en"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b76d30a29b8967b2307ed8fbb454a67d1c1ea99a52a118fe7d0a6ef5b90859ad"
+}

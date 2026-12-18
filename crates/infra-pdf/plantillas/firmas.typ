@@ -10,8 +10,13 @@
 #set page(
   paper: "us-letter",
   flipped: true,
-  margin: (x: 1.2cm, top: 1.6cm, bottom: 2.4cm),
-  header: align(right, text(8pt, fill: gray)[#d.copropiedad · #d.reunion]),
+  margin: (x: 1.2cm, top: 1.9cm, bottom: 2.4cm),
+  header: grid(
+    columns: (1fr, auto),
+    align: (left + top, right + top),
+    text(9pt, weight: "bold", tracking: 0.08em)[DAD COPROPIEDAD],
+    text(7pt, fill: gray)[#d.copropiedad — #d.reunion \ #d.fecha#if d.lugar != "" [ · #d.lugar]],
+  ),
   footer: grid(
     columns: (1fr, auto),
     column-gutter: 1em,
@@ -27,9 +32,7 @@
 #let medios = [#casilla[WhatsApp] #h(5pt) #casilla[Correo] \ #casilla[Otro: #box(width: 2.2cm, stroke: (bottom: 0.4pt))]]
 
 #align(center)[
-  #text(14pt)[*Planilla de firmas de asistencia*] \
-  #d.copropiedad — #d.reunion \
-  #text(fill: gray)[#d.fecha#if d.lugar != "" [ · #d.lugar]]
+  #text(14pt)[*Planilla de firmas de asistencia*]
 ]
 
 #table(

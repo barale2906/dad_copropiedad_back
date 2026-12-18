@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,\n                      p.nombre AS \"nombre?\", p.telefono AS \"telefono?\",\n                      (m.bien_privado_id IS NOT NULL) AS \"moroso!\", ab.asistente_id AS \"asistente_id?\"\n               FROM padron_reunion pr\n               JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id\n               LEFT JOIN personas p ON p.tenant_id = pr.tenant_id AND p.id = pr.representante_persona_id\n               LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id\n                                          AND m.bien_privado_id = pr.bien_privado_id\n               LEFT JOIN asistente_bienes ab ON ab.reunion_id = pr.reunion_id\n                                            AND ab.bien_privado_id = pr.bien_privado_id\n                                            AND ab.hasta IS NULL\n               WHERE pr.reunion_id = $1\n                 AND (normalizar(b.codigo) LIKE normalizar($2) ESCAPE '\\' OR p.documento = $3)\n               ORDER BY normalizar(b.codigo), pr.bien_privado_id\n               LIMIT $4",
+  "query": "SELECT pr.bien_privado_id, b.codigo, pr.coeficiente, pr.representante_persona_id,\n                      p.nombre AS \"nombre?\", p.telefono AS \"telefono?\",\n                      (m.bien_privado_id IS NOT NULL) AS \"moroso!\", ab.asistente_id AS \"asistente_id?\"\n               FROM padron_reunion pr\n               JOIN bienes_privados b ON b.tenant_id = pr.tenant_id AND b.id = pr.bien_privado_id\n               LEFT JOIN personas p ON p.tenant_id = pr.tenant_id AND p.id = pr.representante_persona_id\n               LEFT JOIN morosos_reunion m ON m.reunion_id = pr.reunion_id\n                                          AND m.bien_privado_id = pr.bien_privado_id\n               LEFT JOIN asistente_bienes ab ON ab.reunion_id = pr.reunion_id\n                                            AND ab.bien_privado_id = pr.bien_privado_id\n                                            AND ab.hasta IS NULL\n               WHERE pr.reunion_id = $1\n                 AND (normalizar(b.codigo) LIKE normalizar($2) ESCAPE '\\' OR p.documento = $3)\n               ORDER BY clave_natural(b.codigo), pr.bien_privado_id\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "72b66afcdcccdc540266b375223ec7cd350e26ed7687f8fe0da6f2810885a05a"
+  "hash": "ad800886dffc0e7448a60df904f58e0cc9587b23a6b125d092a9d42ac547b6fd"
 }
