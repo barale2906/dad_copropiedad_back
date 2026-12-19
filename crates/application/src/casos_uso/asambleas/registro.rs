@@ -283,7 +283,9 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
         tx.abrir_presencia(r.id, &presencia(asistente_id, ctx, ahora))
             .await?;
     }
+    let mut rotulo_anterior = None;
     if let Some(codigo) = &registro.rotulo {
+        rotulo_anterior = tx.asistente(asistente_id).await?.and_then(|a| a.rotulo);
         tx.liberar_rotulo(asistente_id, ahora).await?;
         tx.asignar_rotulo(r.id, codigo, asistente_id, ahora)
             .await
@@ -305,11 +307,18 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
     }
     habilitar_en_abiertas(tx, ctx, &r, asistente_id, ahora).await?;
 
-    let detalle = DetalleAuditoria::vacio()
+    let mut detalle = DetalleAuditoria::vacio()
         .con("metodo", registro.metodo.as_str())?
         .con("bienes_propios", registro.bienes_propios.len())?
         .con("poderes", registro.poderes.len())?
         .con("con_rotulo", registro.rotulo.is_some())?;
+    if let Some(nuevo) = &registro.rotulo {
+        // Qué rótulo tiene quien se registra y cuál tenía (un código de la hoja impresa, no un dato personal).
+        detalle = detalle.con("rotulo_nuevo", nuevo.as_str())?.con(
+            "rotulo_anterior",
+            rotulo_anterior.as_ref().map(CodigoRotulo::as_str),
+        )?;
+    }
     tx.registrar(
         EventoAuditoria::ok(ACCION_REGISTRAR, "asistente", asistente_id.as_uuid())
             .con_detalle(detalle),
@@ -876,6 +885,11 @@ where
 
 /// Liga (o cambia) el rótulo del asistente. `None` lo libera.
 ///
+/// La auditoría (`asambleas.rotulo.asignar`) guarda `rotulo_anterior` y `rotulo_nuevo` (`null`
+/// si no había o se liberó): se puede cambiar aunque el asistente ya haya votado, porque el voto
+/// queda con el asistente y no con el rótulo, y ese cambio debe poder reconstruirse. Además, cada
+/// asignación queda en la tabla `rotulos` con su fecha de liberación.
+///
 /// # Errors
 ///
 /// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si el código
@@ -895,7 +909,7 @@ where
     ctx.exigir(Permiso::AsambleasRegistrar)?;
     let mut tx = abrir(unidad, reloj, ctx).await?;
     reunion_de(&mut tx, reunion).await?;
-    asistente_de(&mut tx, reunion, asistente).await?;
+    let anterior = asistente_de(&mut tx, reunion, asistente).await?.rotulo;
     let ahora = reloj.ahora();
     tx.liberar_rotulo(asistente, ahora).await?;
     if let Some(c) = &codigo {
@@ -903,11 +917,15 @@ where
             .await
             .map_err(|e| ocupado(e, c.as_str()))?;
     }
-    tx.registrar(EventoAuditoria::ok(
-        ACCION_ROTULO,
-        "asistente",
-        asistente.as_uuid(),
-    ))
+    let detalle = DetalleAuditoria::vacio()
+        .con(
+            "rotulo_anterior",
+            anterior.as_ref().map(CodigoRotulo::as_str),
+        )?
+        .con("rotulo_nuevo", codigo.as_ref().map(CodigoRotulo::as_str))?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_ROTULO, "asistente", asistente.as_uuid()).con_detalle(detalle),
+    )
     .await?;
     let a = asistente_de(&mut tx, reunion, asistente).await?;
     tx.confirmar().await?;

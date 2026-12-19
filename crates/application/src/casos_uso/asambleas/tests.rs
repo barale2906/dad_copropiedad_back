@@ -16,8 +16,8 @@ use rust_decimal::{Decimal, dec};
 use super::{
     registro::{
         FilaMesa, PersonaAsistente, PoderRecibido, RegistroAsistente, ResultadoRegistro,
-        asistentes_de_reunion, listar_poderes, registrar_asistente, registrar_poder,
-        registrar_reingreso, registrar_salida, votar_con_papeleta,
+        asignar_rotulo, asistentes_de_reunion, listar_poderes, registrar_asistente,
+        registrar_poder, registrar_reingreso, registrar_salida, votar_con_papeleta,
     },
     reuniones::{
         DatosPunto, DatosSegunda, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
@@ -948,6 +948,91 @@ async fn rotulo_vota_en_el_puesto_y_doble_escaneo_no_duplica() {
     let err = emitir_voto(&e.unidad, &reloj(), &e.ctx, lectura("puesto-2")).await;
     assert!(matches!(err, Err(AppError::BienPrivadoYaVoto)));
     assert_eq!(participaciones(&e, p.pregunta.id).len(), 2);
+}
+
+#[tokio::test]
+async fn cambiar_el_rotulo_aunque_ya_voto_deja_el_codigo_anterior_y_el_nuevo_en_la_auditoria() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let mut reg = registro(&r, e.duenos[0], vec![e.bienes[0]], vec![e.bienes[1]]);
+    reg.rotulo = Some(CodigoRotulo::new("R-0001").expect("rótulo"));
+    let a = registrar_asistente(&e.unidad, &reloj(), &e.ctx, reg)
+        .await
+        .expect("registra")
+        .asistente
+        .id;
+    let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("instala");
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    let lectura = |codigo: &str, clave: &str| SolicitudVoto {
+        votante: Votante::Rotulo(CodigoRotulo::new(codigo).expect("rótulo")),
+        canal: Canal::Rotulo,
+        ..voto(&r, &p, a, 0, clave)
+    };
+    emitir_voto(&e.unidad, &reloj(), &e.ctx, lectura("R-0001", "puesto-1"))
+        .await
+        .expect("vota con el rótulo");
+
+    let hora = reloj();
+    let cambiar = |codigo: Option<&str>| {
+        asignar_rotulo(
+            &e.unidad,
+            &hora,
+            &e.ctx,
+            r.id,
+            a,
+            codigo.map(|c| CodigoRotulo::new(c).expect("rótulo")),
+        )
+    };
+    let cambiado = cambiar(Some("R-0002")).await.expect("cambia el rótulo");
+    assert_eq!(
+        cambiado.rotulo.as_ref().map(CodigoRotulo::as_str),
+        Some("R-0002")
+    );
+    cambiar(None).await.expect("libera el rótulo");
+
+    // El voto sigue siendo del asistente: el rótulo viejo ya no sirve y el nuevo no vota otra vez.
+    assert!(matches!(
+        emitir_voto(&e.unidad, &reloj(), &e.ctx, lectura("R-0001", "puesto-2")).await,
+        Err(AppError::NoInscrito)
+    ));
+    assert_eq!(participaciones(&e, p.pregunta.id).len(), 2);
+
+    let detalles: Vec<_> = e
+        .unidad
+        .confirmados()
+        .into_iter()
+        .filter(|(_, ev)| ev.accion.as_str() == "asambleas.rotulo.asignar")
+        .map(|(_, ev)| ev.detalle.a_json())
+        .collect();
+    assert_eq!(
+        detalles,
+        vec![
+            serde_json::json!({"rotulo_anterior": "R-0001", "rotulo_nuevo": "R-0002"}),
+            serde_json::json!({"rotulo_anterior": "R-0002", "rotulo_nuevo": null}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn registrar_con_rotulo_audita_el_codigo_que_se_entrego() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let mut reg = registro(&r, e.duenos[0], vec![e.bienes[0]], vec![]);
+    reg.rotulo = Some(CodigoRotulo::new("r-0042").expect("rótulo"));
+    registrar_asistente(&e.unidad, &reloj(), &e.ctx, reg)
+        .await
+        .expect("registra");
+    let (_, ev) = e
+        .unidad
+        .confirmados()
+        .into_iter()
+        .rfind(|(_, ev)| ev.accion.as_str() == "asambleas.asistente.registrar")
+        .expect("evento de registro");
+    let d = ev.detalle.a_json();
+    assert_eq!(d["rotulo_nuevo"], "R-0042");
+    assert_eq!(d["rotulo_anterior"], serde_json::Value::Null);
 }
 
 #[tokio::test]

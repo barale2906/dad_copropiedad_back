@@ -518,6 +518,65 @@ async fn seiscientos_votos_simultaneos_quedan_uno_por_bien(duenio: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn cambiar_el_rotulo_deja_en_la_auditoria_el_anterior_y_el_nuevo_y_conserva_el_historial(
+    duenio: PgPool,
+) {
+    let p = ph(&duenio, 3, Decimal::new(30, 2), 303).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = en_registro(&u, &p).await;
+    let a = registrar(&u, &p, &r, 0, &[1]).await;
+    let cambiar = |codigo: Option<&str>| {
+        application::casos_uso::asambleas::registro::asignar_rotulo(
+            &u,
+            &RelojSistema,
+            &p.ctx,
+            r.id,
+            a,
+            codigo.map(|c| domain::CodigoRotulo::new(c).expect("rótulo")),
+        )
+    };
+    cambiar(Some("R-0001")).await.expect("liga");
+    cambiar(Some("R-0002")).await.expect("cambia");
+    cambiar(None).await.expect("libera");
+
+    let cambios: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT detalle FROM auditoria
+         WHERE entidad_id = $1 AND accion = 'asambleas.rotulo.asignar' ORDER BY id",
+    )
+    .bind(a.as_uuid())
+    .fetch_all(&duenio)
+    .await
+    .expect("auditoría");
+    assert_eq!(
+        cambios,
+        vec![
+            serde_json::json!({"rotulo_anterior": null, "rotulo_nuevo": "R-0001"}),
+            serde_json::json!({"rotulo_anterior": "R-0001", "rotulo_nuevo": "R-0002"}),
+            serde_json::json!({"rotulo_anterior": "R-0002", "rotulo_nuevo": null}),
+        ]
+    );
+    // Cada asignación queda en `rotulos` con su liberación; ninguno sigue vigente.
+    assert_eq!(
+        contar(
+            &duenio,
+            "SELECT count(*) FROM rotulos WHERE asistente_id = $1 AND liberado_en IS NOT NULL",
+            a.as_uuid()
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        contar(
+            &duenio,
+            "SELECT count(*) FROM rotulos WHERE asistente_id = $1 AND liberado_en IS NULL",
+            a.as_uuid()
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn doble_escaneo_del_mismo_rotulo_en_dos_puestos_registra_un_voto(duenio: PgPool) {
     let p = ph(&duenio, 3, Decimal::new(30, 2), 302).await;
     let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
