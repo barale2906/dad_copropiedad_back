@@ -201,7 +201,10 @@ pub async fn libro(
 /// Paquete de rótulos.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RotulosPeticion {
-    #[schema(example = "R-")]
+    /// Letras o guion que anteceden al número. Opcional: sin él los rótulos son solo números
+    /// (`0001`), lo más rápido de leer con pistola o digitar en la mesa.
+    #[serde(default)]
+    #[schema(example = "")]
     pub prefijo: String,
     #[schema(example = 1)]
     pub desde: u32,

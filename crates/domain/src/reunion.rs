@@ -444,6 +444,76 @@ pub fn orden_del_dia_ordinaria(anio_asamblea: i32) -> Vec<PuntoEstandar> {
     ]
 }
 
+/// Pregunta de votación que se carga sola al crear una asamblea ordinaria.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreguntaEstandar {
+    /// Enunciado de la pregunta sí/no.
+    pub enunciado: String,
+    /// Posición (desde 0) en [`orden_del_dia_ordinaria`] del punto que la motiva.
+    pub indice_punto: usize,
+}
+
+/// Preguntas habituales de una asamblea ordinaria: aprobar el orden del día, los estados
+/// financieros del año anterior y el presupuesto del año de la asamblea. Cada una queda ligada
+/// al punto del orden del día que la motiva ([`orden_del_dia_ordinaria`]). Como el orden del
+/// día, es solo un punto de partida: se edita, reordena y borra mientras estén en borrador.
+pub fn preguntas_ordinaria(anio_asamblea: i32) -> Vec<PreguntaEstandar> {
+    vec![
+        PreguntaEstandar {
+            enunciado: "¿Aprueba el orden del día?".into(),
+            indice_punto: 3,
+        },
+        PreguntaEstandar {
+            enunciado: format!(
+                "¿Aprueba los estados financieros del período {}?",
+                anio_asamblea - 1
+            ),
+            indice_punto: 8,
+        },
+        PreguntaEstandar {
+            enunciado: format!("¿Aprueba el presupuesto para el año {anio_asamblea}?"),
+            indice_punto: 9,
+        },
+    ]
+}
+
+/// Nuevo orden de los elementos que se pueden mover (puntos del orden del día o preguntas).
+///
+/// `actual` trae cada elemento movible con su posición de hoy; `pedido` es la misma lista de
+/// ids en el orden que se quiere. Los elementos ocupan las posiciones que hoy tienen **entre
+/// sí**: lo que no se mueve (un punto ya tratado, una pregunta ya abierta) conserva la suya.
+/// Devuelve solo los que cambian de posición.
+///
+/// # Errors
+///
+/// [`DominioError::DatoInvalido`] si `pedido` repite un id, o no es exactamente el conjunto de
+/// `actual`.
+pub fn reordenar<T: Copy + Eq>(
+    actual: &[(T, u16)],
+    pedido: &[T],
+) -> Result<Vec<(T, u16)>, DominioError> {
+    let invalido = || DominioError::DatoInvalido {
+        campo: "orden",
+        regla: "debe traer cada elemento que se puede mover, una sola vez",
+    };
+    if pedido.len() != actual.len()
+        || pedido
+            .iter()
+            .enumerate()
+            .any(|(i, id)| pedido[..i].contains(id) || !actual.iter().any(|(a, _)| a == id))
+    {
+        return Err(invalido());
+    }
+    let mut posiciones: Vec<u16> = actual.iter().map(|(_, o)| *o).collect();
+    posiciones.sort_unstable();
+    Ok(pedido
+        .iter()
+        .zip(posiciones)
+        .filter(|(id, posicion)| actual.iter().any(|(a, o)| a == *id && o != posicion))
+        .map(|(id, posicion)| (*id, posicion))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::EstadoReunion::*;
@@ -545,6 +615,54 @@ mod tests {
             fecha_derecho_propio(fecha(2028, 12, 31)),
             Some(fecha(2029, 4, 2).and_time(HORA_LEGAL))
         );
+    }
+
+    #[test]
+    fn reordenar_usa_las_posiciones_que_ya_ocupan_los_elementos_movibles() {
+        // 2 y 4 ya se trataron y no se mueven: los pendientes se reparten 1, 3 y 5.
+        let actual = [(10, 1), (30, 3), (50, 5)];
+        assert_eq!(
+            reordenar(&actual, &[50, 10, 30]).unwrap(),
+            vec![(50, 1), (10, 3), (30, 5)]
+        );
+        // Sin cambios no devuelve nada.
+        assert!(reordenar(&actual, &[10, 30, 50]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reordenar_rechaza_repetidos_faltantes_y_ajenos() {
+        let actual = [(1, 1), (2, 2), (3, 3)];
+        for pedido in [
+            &[1, 1, 2][..],
+            &[1, 2][..],
+            &[1, 2, 3, 4][..],
+            &[1, 2, 9][..],
+        ] {
+            assert!(reordenar(&actual, pedido).is_err(), "{pedido:?}");
+        }
+    }
+
+    #[test]
+    fn las_preguntas_de_la_ordinaria_apuntan_al_punto_que_las_motiva() {
+        let puntos = orden_del_dia_ordinaria(2027);
+        let preguntas = preguntas_ordinaria(2027);
+        assert_eq!(preguntas.len(), 3);
+        assert_eq!(preguntas[0].enunciado, "¿Aprueba el orden del día?");
+        assert_eq!(
+            preguntas[1].enunciado,
+            "¿Aprueba los estados financieros del período 2026?"
+        );
+        assert_eq!(
+            preguntas[2].enunciado,
+            "¿Aprueba el presupuesto para el año 2027?"
+        );
+        let titulos: Vec<&str> = preguntas
+            .iter()
+            .map(|q| puntos[q.indice_punto].titulo.as_str())
+            .collect();
+        assert!(titulos[0].contains("orden del día"));
+        assert!(titulos[1].contains("estados financieros"));
+        assert!(titulos[2].contains("presupuesto"));
     }
 
     #[test]

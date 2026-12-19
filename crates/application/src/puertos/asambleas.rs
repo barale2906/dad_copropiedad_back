@@ -493,6 +493,14 @@ pub trait RepositorioAsambleas: Send {
     /// Elimina un punto del orden del día; `false` si no existía.
     fn eliminar_punto(&mut self, id: PuntoOrdenId) -> impl Future<Output = AppResult<bool>> + Send;
 
+    /// Cambia la posición de varios puntos a la vez (ya validada: ningún punto queda en la
+    /// posición de otro que no se mueva).
+    fn reordenar_puntos(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PuntoOrdenId, u16)],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
     /// Documentos adjuntos a la reunión (convocatoria, informes, soportes).
     fn documentos(
         &mut self,
@@ -633,6 +641,16 @@ pub trait RepositorioAsambleas: Send {
         ahora: DateTime<Utc>,
         asistente: Option<AsistenteId>,
         motivo: Option<&str>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Reemplaza los datos personales de un autorregistro pendiente (ya validados).
+    fn corregir_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Anota que ya se avisó por correo que el registro quedó aprobado.
@@ -837,6 +855,14 @@ pub trait RepositorioAsambleas: Send {
         &mut self,
         id: PreguntaId,
     ) -> impl Future<Output = AppResult<Option<PreguntaGuardada>>> + Send;
+
+    /// Cambia la posición de varias preguntas a la vez (ya validada: ninguna queda en la
+    /// posición de otra que no se mueva).
+    fn reordenar_preguntas(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PreguntaId, u16)],
+    ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Preguntas de la reunión con sus opciones, en orden.
     fn preguntas(

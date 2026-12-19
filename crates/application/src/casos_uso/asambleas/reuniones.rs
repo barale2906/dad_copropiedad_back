@@ -175,10 +175,13 @@ where
         creado_en: reloj.ahora(),
     };
     tx.insertar_reunion(&r).await?;
-    let puntos_estandar = cargar_orden_del_dia_estandar(&mut tx, &r).await?;
+    let (anio, puntos_estandar) = cargar_orden_del_dia_estandar(&mut tx, &r).await?;
+    let preguntas_estandar =
+        super::votaciones::cargar_preguntas_estandar(&mut tx, &r, anio, &puntos_estandar).await?;
     let detalle = detalle_configuracion(&r.configuracion)?
         .con("tipo", r.tipo.as_str())?
-        .con("puntos_estandar", puntos_estandar)?
+        .con("puntos_estandar", puntos_estandar.len())?
+        .con("preguntas_estandar", preguntas_estandar)?
         .con("modalidad", r.modalidad.as_str())?;
     tx.registrar(EventoAuditoria::ok(ACCION_CREAR, "reunion", r.id.as_uuid()).con_detalle(detalle))
         .await?;
@@ -186,17 +189,18 @@ where
     Ok(r)
 }
 
-/// Carga el orden del día habitual en una ordinaria que se reúne; devuelve cuántos puntos
-/// cargó (0 si no aplica).
+/// Carga el orden del día habitual en una ordinaria que se reúne; devuelve el año de la
+/// asamblea y los puntos creados, en orden (vacío si no aplica).
 async fn cargar_orden_del_dia_estandar<T: TxAsambleas>(
     tx: &mut T,
     r: &Reunion,
-) -> AppResult<usize> {
-    if r.tipo != TipoReunion::Ordinaria || r.modalidad == Modalidad::Escrita {
-        return Ok(0);
-    }
+) -> AppResult<(i32, Vec<PuntoOrdenId>)> {
     let anio = r.fecha_programada.with_timezone(&zona_de(tx).await?).year();
+    if r.tipo != TipoReunion::Ordinaria || r.modalidad == Modalidad::Escrita {
+        return Ok((anio, Vec::new()));
+    }
     let estandar = reunion::orden_del_dia_ordinaria(anio);
+    let mut ids = Vec::with_capacity(estandar.len());
     for (i, p) in estandar.iter().enumerate() {
         let orden = u16::try_from(i + 1).map_err(|_| {
             AppError::Validacion("el orden del día estándar es demasiado largo".into())
@@ -211,8 +215,9 @@ async fn cargar_orden_del_dia_estandar<T: TxAsambleas>(
             terminado_en: None,
         };
         tx.guardar_punto(r.id, &punto, true).await?;
+        ids.push(punto.id);
     }
-    Ok(estandar.len())
+    Ok((anio, ids))
 }
 
 /// Cambios a una reunión. Los datos de la convocatoria solo se editan en borrador; la
@@ -439,6 +444,51 @@ where
     ))
     .await?;
     tx.confirmar().await
+}
+
+/// Reordena los puntos que aún no se tratan (arrastrar y soltar): en borrador, convocada o
+/// durante la reunión. `orden` trae los ids de los puntos `pendiente` en el orden deseado;
+/// los ya tratados (en curso, terminados o aplazados) conservan su posición.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.convocar` ni `asambleas.conducir`;
+/// [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si la reunión terminó;
+/// [`AppError::Dominio`] si `orden` no es exactamente el conjunto de puntos pendientes.
+pub async fn reordenar_puntos<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+    orden: &[PuntoOrdenId],
+) -> AppResult<Vec<PuntoOrden>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    super::votaciones::exigir_preparacion(ctx)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    super::votaciones::exigir_no_terminada(&reunion_bloqueada(&mut tx, reunion).await?)?;
+    let movibles: Vec<(PuntoOrdenId, u16)> = tx
+        .puntos(reunion)
+        .await?
+        .iter()
+        .filter(|p| p.estado == EstadoPunto::Pendiente)
+        .map(|p| (p.id, p.orden))
+        .collect();
+    let cambios = reunion::reordenar(&movibles, orden)?;
+    if !cambios.is_empty() {
+        tx.reordenar_puntos(reunion, &cambios).await?;
+        tx.registrar(
+            EventoAuditoria::ok(ACCION_PUNTO, "reunion", reunion.as_uuid())
+                .con_detalle(DetalleAuditoria::vacio().con("movidos", cambios.len())?),
+        )
+        .await?;
+        tx.avisar_en_vivo(reunion).await?;
+    }
+    let puntos = tx.puntos(reunion).await?;
+    tx.confirmar().await?;
+    Ok(puntos)
 }
 
 /// Avanza un punto del orden del día durante la reunión (en curso, terminado, aplazado).
@@ -1428,29 +1478,21 @@ where
     Ok(r)
 }
 
-/// Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda para el
-/// tercer día hábil siguiente a las 8:00 p. m. (art. 41), con el mismo orden del día y las
-/// mismas preguntas, y envía la convocatoria.
-///
-/// # Errors
-///
-/// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si la
-/// reunión no es de primera convocatoria, no está en registro o sí tiene quórum.
-pub async fn convocar_segunda<U>(
-    unidad: &U,
-    reloj: &impl Reloj,
-    ctx: &Contexto,
-    origen: ReunionId,
-    envio: EnvioConvocatoriaOpciones<'_>,
-) -> AppResult<ResultadoConvocatoria>
-where
-    U: UnidadDeTrabajo,
-    U::Transaccion: TxAsambleas,
-{
-    ctx.exigir(Permiso::AsambleasConvocar)?;
-    let mut tx = abrir(unidad, reloj, ctx).await?;
-    let tz = zona_de(&mut tx).await?;
-    let mut primera = reunion_bloqueada(&mut tx, origen).await?;
+/// Cuándo y dónde se reúne la segunda convocatoria: lo que la administración revisa (y puede
+/// cambiar) antes de enviarla.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatosSegunda {
+    /// Fecha y hora de la reunión.
+    pub fecha_programada: DateTime<Utc>,
+    /// Lugar de la reunión.
+    pub lugar: Option<String>,
+    /// Enlace de la videollamada.
+    pub enlace_video: Option<String>,
+}
+
+/// La primera reunión debe estar en registro y sin quórum: solo entonces se convoca la segunda.
+async fn primera_sin_quorum<T: TxAsambleas>(tx: &mut T, origen: ReunionId) -> AppResult<Reunion> {
+    let primera = reunion_bloqueada(tx, origen).await?;
     if primera.convocatoria != Convocatoria::Primera || primera.estado != EstadoReunion::EnRegistro
     {
         return Err(AppError::Conflicto(
@@ -1458,13 +1500,18 @@ where
                 .into(),
         ));
     }
-    let q = calcular_quorum(&mut tx, &primera).await?;
+    let q = calcular_quorum(tx, &primera).await?;
     if q.hay_quorum(Convocatoria::Primera, primera.configuracion.base_computo) {
         return Err(AppError::Conflicto(
             "la reunión tiene quórum: instálela".into(),
         ));
     }
-    let ahora = reloj.ahora();
+    Ok(primera)
+}
+
+/// Datos que la ley propone para la segunda reunión: el tercer día hábil siguiente a la primera,
+/// a las 8:00 p. m. (art. 41), con el lugar y el enlace de la primera.
+fn propuesta_segunda(primera: &Reunion, tz: Tz) -> AppResult<DatosSegunda> {
     let local = reunion::fecha_segunda_convocatoria(
         primera.fecha_programada.with_timezone(&tz).date_naive(),
     )
@@ -1480,6 +1527,78 @@ where
             campo: "fecha_programada",
             regla: "hora local inexistente",
         })?;
+    Ok(DatosSegunda {
+        fecha_programada: fecha,
+        lugar: primera.lugar.clone(),
+        enlace_video: primera.enlace_video.clone(),
+    })
+}
+
+/// Lo que se propone para la segunda convocatoria, sin crear nada: la administración lo revisa
+/// y, si quiere, lo cambia antes de enviarla con [`convocar_segunda`].
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.convocar`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si la reunión no es de primera convocatoria, no está en registro o
+/// sí tiene quórum.
+pub async fn proponer_segunda<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    origen: ReunionId,
+) -> AppResult<DatosSegunda>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasConvocar)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let tz = zona_de(&mut tx).await?;
+    let primera = primera_sin_quorum(&mut tx, origen).await?;
+    propuesta_segunda(&primera, tz)
+}
+
+/// Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda con el mismo
+/// orden del día y las mismas preguntas, y envía la convocatoria. `datos` son los que revisó la
+/// administración; sin ellos se usa la propuesta legal ([`proponer_segunda`]: tercer día hábil
+/// siguiente a las 8:00 p. m., art. 41). La fecha elegida no tiene que ser la legal (se audita si
+/// se cambió), pero no puede estar en el pasado ni antes de la primera reunión.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si la
+/// reunión no es de primera convocatoria, no está en registro o sí tiene quórum;
+/// [`AppError::Validacion`] si la fecha es pasada o anterior a la primera, o el lugar o el
+/// enlace no son válidos.
+pub async fn convocar_segunda<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    origen: ReunionId,
+    datos: Option<DatosSegunda>,
+    envio: EnvioConvocatoriaOpciones<'_>,
+) -> AppResult<ResultadoConvocatoria>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasConvocar)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let tz = zona_de(&mut tx).await?;
+    let mut primera = primera_sin_quorum(&mut tx, origen).await?;
+    let ahora = reloj.ahora();
+    let propuesta = propuesta_segunda(&primera, tz)?;
+    let elegidos = datos.unwrap_or_else(|| propuesta.clone());
+    if elegidos.fecha_programada <= ahora || elegidos.fecha_programada <= primera.fecha_programada {
+        return Err(AppError::Validacion(
+            "la segunda reunión debe ser después de la primera y en el futuro".into(),
+        ));
+    }
+    let lugar = texto_opcional("lugar", elegidos.lugar.as_deref(), 300)?;
+    let enlace_video = texto_opcional("enlace_video", elegidos.enlace_video.as_deref(), 500)?;
+    let fecha = elegidos.fecha_programada;
+    let fecha_legal = fecha == propuesta.fecha_programada;
     transicionar(&mut primera, EstadoReunion::Cancelada, ahora)?;
     primera.motivo_cancelacion = Some("sin quórum: se convoca segunda reunión (art. 41)".into());
     tx.actualizar_reunion(&primera).await?;
@@ -1490,6 +1609,8 @@ where
         convocatoria: Convocatoria::Segunda,
         estado: EstadoReunion::Borrador,
         fecha_programada: fecha,
+        lugar,
+        enlace_video,
         reunion_origen_id: Some(origen),
         convocada_en: None,
         registro_abierto_en: None,
@@ -1518,11 +1639,10 @@ where
         tx.agregar_documento(segunda.id, &d).await?;
     }
     super::votaciones::copiar_preguntas(&mut tx, origen, segunda.id).await?;
-    tx.registrar(EventoAuditoria::ok(
-        ACCION_CREAR,
-        "reunion",
-        segunda.id.as_uuid(),
-    ))
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_CREAR, "reunion", segunda.id.as_uuid())
+            .con_detalle(DetalleAuditoria::vacio().con("fecha_legal", fecha_legal)?),
+    )
     .await?;
     let resultado = convocar_en(&mut tx, reloj, ctx, segunda.id, envio).await?;
     tx.avisar_en_vivo(origen).await?;

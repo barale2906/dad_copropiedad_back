@@ -663,7 +663,16 @@ El orden de la gestión es:
    habitual de 15 puntos —instalación, quórum, presidente y secretario, estados financieros del año
    anterior, presupuesto del año de la asamblea, elecciones, proposiciones…— que se edita en borrador;
    la extraordinaria y la consulta por escrito nacen sin puntos) → anexos →
-   preguntas en borrador (`TipoPregunta`, `TipoVoto` nominal o reservado).
+   preguntas en borrador (`TipoPregunta`, `TipoVoto` nominal o reservado). La misma ordinaria nace
+   también con **tres preguntas base** de sí/no, ligadas a sus puntos: «¿Aprueba el orden del día?»,
+   «¿Aprueba los estados financieros del período {año anterior}?» y «¿Aprueba el presupuesto para el
+   año {año}?»; se editan, reordenan y borran mientras están en borrador. **Reordenar (arrastrar y
+   soltar)**: `PUT …/puntos/orden` y `PUT …/preguntas/orden` reciben `{ ids }` con **solo los
+   elementos movibles** (puntos `pendiente`, preguntas `borrador`) en el orden nuevo y devuelven la
+   lista completa; los que ya se trataron o se abrieron conservan su lugar, y un conjunto distinto
+   al de los movibles es 422. Sirven en cualquier estado salvo `cerrada` y `cancelada`
+   (`asambleas.convocar` o `asambleas.conducir`), también con la asamblea en curso. Un punto o una
+   pregunta nueva toma el orden siguiente al mayor (con huecos, no «cantidad + 1»).
 2. **Convocatoria** (`…/convocatoria`): fija el **padrón** y ya no cambia; envía WhatsApp y correo.
    La antelación de 15 días de las ordinarias (art. 39) **no bloquea** y la interfaz solo la menciona como nota discreta (sin advertencias); queda
    en la auditoría. Solo se rechaza una fecha que ya pasó (422). `…/convocatoria/reenvio` vuelve a
@@ -675,11 +684,11 @@ El orden de la gestión es:
    planilla, después de convocar y antes de instalar.
 3. **Registro** (`…/transiciones` a `en_registro`): la mesa busca en `…/mesa` por código de bien o
    documento, registra al asistente con sus bienes y poderes en un toque; cuenta para el quórum de
-   inmediato. Rótulos Code 128 (`POST …/asambleas/rotulos`: `prefijo`, `desde`, `cantidad`, `copias` —ejemplares idénticos de cada número, uno por pregunta votada en papel, 1 a 20— y `por_fila` —cuántos por línea, 1 a 6, sin girar la hoja; por omisión los ejemplares, así cada línea es un número—) para votar con el rótulo; solo llevan barras y código; se pueden imprimir desde que se convoca, sin esperar al registro. Las constancias de la convocatoria llegan ordenadas por el código de los bienes (orden natural).
+   inmediato. Rótulos Code 128 (`POST …/asambleas/rotulos`: `prefijo` —opcional; vacío o ausente = rótulos **solo numéricos**, lo más rápido de leer con pistola o de digitar—, `desde`, `cantidad`, `copias` —ejemplares idénticos de cada número, uno por pregunta votada en papel, 1 a 20— y `por_fila` —cuántos por línea, 1 a 6, sin girar la hoja; por omisión los ejemplares, así cada línea es un número—) para votar con el rótulo; solo llevan barras y código; se pueden imprimir desde que se convoca, sin esperar al registro. Las constancias de la convocatoria llegan ordenadas por el código de los bienes (orden natural).
    **Soporte del poder entregado aparte y orden de la mesa.** Cuando la asamblea exige el soporte del poder, la mesa no tiene que detener la fila: `PoderPeticion.soporte_aparte: true` (en `POST …/asistentes` dentro de `poderes[]` y en `POST …/asistentes/{id}/poderes`) cumple la exigencia sin adjuntar el archivo («el poder se entregó en físico o por WhatsApp»); el poder queda `pendiente` con `soporte_aparte: true` en `PoderRespuesta` para que la mesa lo verifique después. Si viene el archivo, manda el archivo. `GET …/asistentes` devuelve primero al último que se registró o que sumó un bien (empates en orden alfabético).
 
    **Registro adelantado — código y autorregistro (presenciales, virtuales y mixtas).** `GET …/registro-publico` y el resto de la página pública sirven a toda asamblea con registro (404 solo en la consulta por escrito). En una **presencial** no hace falta imprimir la hoja de códigos: el código y el enlace van en el correo de la convocatoria; la persona adelanta sus datos y, el día de la asamblea, la mesa aprueba con ella presente (`POST …/autorregistros/{id}/aprobar` con `en_sala`: siempre en una presencial —exige el registro abierto, 409 `conflicto` si no—, opcional en una mixta, 422 en una virtual) y queda en la sala contando para el quórum en ese momento. El cuerpo de aprobar acepta además `soporte_aparte` (el poder llegó en físico o por WhatsApp). Nada pendiente cuenta para el quórum, en ninguna modalidad. La búsqueda de la mesa (`GET …/mesa?texto=`) trae por bien `autorregistro_pendiente_id` y `autorregistro_pendiente_nombre` cuando alguien adelantó el registro de ese inmueble: úselos para ofrecer «Aprobar en la sala» sin salir de la búsqueda.
-   **Remotos y mixtas — código y autorregistro.** Al convocar se genera un código por bien (`…/codigos-registro/hoja` descarga el PDF con una tarjeta por propietario, `asambleas.convocar`; `POST …/codigos-registro/regenerar` invalida los anteriores). La página pública `/registro-asamblea/{copropiedad_id}/{reunion_id}` (sin sesión) usa `GET …/registro-publico` (ficha), `POST …/autorregistro` (inmueble + código + nombre + documento + celular o correo; 201 `pendiente`; 422 con el mismo mensaje para inmueble o código inválidos; 429 `demasiados_intentos` tras tres fallos, 15 min) y `POST …/autorregistro/estado` (estado y, aprobado, `token_papeleta` nuevo para abrir la papeleta). La mesa (`asambleas.registrar`) lista `GET …/autorregistros` (con el representante del padrón y su documento enmascarado, y `documento_coincide`), aprueba (`…/autorregistros/{id}/aprobar`, con `soporte_archivo_id` si entra como apoderado) o rechaza (`…/rechazar`, motivo). **Ningún mensaje sale antes de la validación y de abrir el registro**: avíselo en la interfaz. Aprobar no cuenta para el quórum: la persona ingresa con su papeleta.
+   **Remotos y mixtas — código y autorregistro.** Al convocar se genera un código por bien (`…/codigos-registro/hoja` descarga el PDF con una tarjeta por propietario, `asambleas.convocar`; `POST …/codigos-registro/regenerar` invalida los anteriores). La página pública `/registro-asamblea/{copropiedad_id}/{reunion_id}` (sin sesión) usa `GET …/registro-publico` (ficha), `POST …/autorregistro` (inmueble + código + nombre + documento + celular o correo; 201 `pendiente`; 422 con el mismo mensaje para inmueble o código inválidos; 429 `demasiados_intentos` tras tres fallos, 15 min) y `POST …/autorregistro/estado` (estado y, aprobado, `token_papeleta` nuevo para abrir la papeleta). La mesa (`asambleas.registrar`) lista `GET …/autorregistros` (con el representante del padrón y su documento enmascarado, y `documento_coincide`), aprueba (`…/autorregistros/{id}/aprobar`, con `soporte_archivo_id` si entra como apoderado) o rechaza (`…/rechazar`, motivo). **Ningún mensaje sale antes de la validación y de abrir el registro**: avíselo en la interfaz. Aprobar no cuenta para el quórum: la persona ingresa con su papeleta. Mientras el registro está **pendiente** la mesa puede **corregir sus datos** (`PATCH …/autorregistros/{id}` con `nombre`, `documento`, `telefono?`, `correo?`; 204; `asambleas.registrar`; 409 si ya se resolvió, 422 si faltan datos o el contacto): al aprobar, el documento corregido se vuelve a comparar con el del padrón (`documento_coincide`), así un documento mal escrito ya no obliga a entrar como apoderado.
    **Cierre del registro y tardíos** (`asambleas.conducir`): `POST …/transiciones` con
    `{accion:"cerrar_registro"}` o `{accion:"reabrir_registro"}`; la reunión trae
    `registro_cerrado_en` (`null` = abierto). Con el registro cerrado, registrar un asistente nuevo
@@ -700,8 +709,13 @@ El orden de la gestión es:
    asamblea terminó o ya hay cinco.
 
 4. **Instalación** (exige quórum) y conducción: `GET …/quorum`, tablero en vivo por WebSocket
-   (§14), puntos que avanzan, salidas y reingresos. Sin quórum en primera:
-   `…/segunda-convocatoria`.
+   (§14), puntos que avanzan, salidas y reingresos. Sin quórum en primera: **la segunda
+   convocatoria se revisa antes de enviarse**. `GET …/segunda-convocatoria` devuelve la propuesta
+   (`{ propuesta: { fecha_programada, lugar, enlace_video } }`: tercer día hábil, 8 p. m., lugar y
+   enlace de la primera; 409 con quórum o fuera del registro) sin crear nada; el formulario la
+   muestra y deja editarla, y `POST …/segunda-convocatoria` con `datos` (los mismos tres campos,
+   además de `whatsapp` y `correo`) crea y envía en un solo paso. Sin `datos` se usa la propuesta.
+   La fecha debe ser futura y posterior a la primera (422 `validacion`).
 5. **Votación**: abrir la pregunta (habilita a los presentes y les llega por WhatsApp) → votos por
    web (papeleta), WhatsApp, presencial o rótulo → cerrar (guarda el escrutinio). El asistente
    vota **una vez por todos sus bienes**; un segundo intento da 409 `ya_voto` (y una pregunta ya cerrada,

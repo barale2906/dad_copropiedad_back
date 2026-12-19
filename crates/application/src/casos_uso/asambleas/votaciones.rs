@@ -139,7 +139,7 @@ fn construir(
     })
 }
 
-fn exigir_preparacion(ctx: &Contexto) -> AppResult<()> {
+pub(super) fn exigir_preparacion(ctx: &Contexto) -> AppResult<()> {
     if ctx.exigir(Permiso::AsambleasConducir).is_ok() {
         Ok(())
     } else {
@@ -190,7 +190,7 @@ where
     Ok(p)
 }
 
-fn exigir_no_terminada(r: &Reunion) -> AppResult<()> {
+pub(super) fn exigir_no_terminada(r: &Reunion) -> AppResult<()> {
     if matches!(
         r.estado,
         domain::EstadoReunion::Cerrada | domain::EstadoReunion::Cancelada
@@ -270,6 +270,87 @@ where
     .await?;
     tx.confirmar().await?;
     Ok(p)
+}
+
+/// Carga las preguntas habituales de una ordinaria que se reúne
+/// ([`domain::reunion::preguntas_ordinaria`]), cada una ligada a su punto del orden del día
+/// (`puntos` son los del orden estándar, en orden). Devuelve cuántas creó (0 sin puntos).
+pub(super) async fn cargar_preguntas_estandar<T: TxAsambleas>(
+    tx: &mut T,
+    r: &Reunion,
+    anio: i32,
+    puntos: &[PuntoOrdenId],
+) -> AppResult<usize> {
+    if puntos.is_empty() {
+        return Ok(0);
+    }
+    let estandar = domain::reunion::preguntas_ordinaria(anio);
+    for (i, q) in estandar.iter().enumerate() {
+        let orden = u16::try_from(i + 1)
+            .map_err(|_| AppError::Validacion("demasiadas preguntas estándar".into()))?;
+        let definicion = DefinicionPregunta {
+            enunciado: q.enunciado.clone(),
+            tipo: TipoPregunta::SiNo,
+            tipo_voto: TipoVoto::Nominal,
+            base_computo: None,
+            regla_mayoria: ReglaMayoria::Simple,
+            max_selecciones: 1,
+            cupos: None,
+            cargo: None,
+            opciones: Vec::new(),
+            con_abstencion: true,
+            punto_id: puntos.get(q.indice_punto).copied(),
+            temporizador_segundos: None,
+        };
+        let p = construir(r, PreguntaId::nuevo(), orden, definicion)?;
+        tx.guardar_pregunta(&p, true).await?;
+    }
+    Ok(estandar.len())
+}
+
+/// Reordena las preguntas que aún no se abren (arrastrar y soltar), antes o durante la
+/// reunión. `orden` trae los ids de las preguntas en `borrador` en el orden deseado; las
+/// abiertas, cerradas y anuladas conservan su posición.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.convocar` ni `asambleas.conducir`;
+/// [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si la reunión terminó;
+/// [`AppError::Dominio`] si `orden` no es exactamente el conjunto de preguntas en borrador.
+pub async fn reordenar_preguntas<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+    orden: &[PreguntaId],
+) -> AppResult<Vec<PreguntaGuardada>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    exigir_preparacion(ctx)?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    exigir_no_terminada(&super::reunion_bloqueada(&mut tx, reunion).await?)?;
+    let movibles: Vec<(PreguntaId, u16)> = tx
+        .preguntas(reunion)
+        .await?
+        .iter()
+        .filter(|p| p.pregunta.estado == EstadoPregunta::Borrador)
+        .map(|p| (p.pregunta.id, p.orden))
+        .collect();
+    let cambios = domain::reunion::reordenar(&movibles, orden)?;
+    if !cambios.is_empty() {
+        tx.reordenar_preguntas(reunion, &cambios).await?;
+        tx.registrar(
+            EventoAuditoria::ok(ACCION_PREGUNTA, "reunion", reunion.as_uuid())
+                .con_detalle(DetalleAuditoria::vacio().con("movidas", cambios.len())?),
+        )
+        .await?;
+        tx.avisar_en_vivo(reunion).await?;
+    }
+    let preguntas = tx.preguntas(reunion).await?;
+    tx.confirmar().await?;
+    Ok(preguntas)
 }
 
 /// Elimina una pregunta en borrador.

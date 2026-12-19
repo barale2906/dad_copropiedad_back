@@ -46,6 +46,23 @@ fn entero<T: TryFrom<i64>>(v: i64, campo: &'static str) -> AppResult<T> {
     T::try_from(v).map_err(|_| AppError::Validacion(format!("`{campo}` fuera de rango")))
 }
 
+/// Cuánto se desplaza la posición de lo que se reordena mientras se acomoda: los `UNIQUE (reunion_id,
+/// orden)` no son diferibles y dos elementos no pueden coincidir ni un instante.
+const APARTAR_ORDEN: i16 = 10_000;
+
+/// Separa (id, posición) en las dos columnas que consumen los `UNNEST` del reordenamiento.
+fn posiciones_en_columnas(
+    posiciones: impl Iterator<Item = (uuid::Uuid, u16)>,
+) -> AppResult<(Vec<uuid::Uuid>, Vec<i16>)> {
+    let mut ids = Vec::new();
+    let mut ordenes = Vec::new();
+    for (id, orden) in posiciones {
+        ids.push(id);
+        ordenes.push(entero(i64::from(orden), "orden")?);
+    }
+    Ok((ids, ordenes))
+}
+
 fn opt_u16(v: Option<i16>, campo: &'static str) -> AppResult<Option<u16>> {
     v.map(|x| entero(i64::from(x), campo)).transpose()
 }
@@ -743,6 +760,39 @@ impl RepositorioAsambleas for TransaccionPg {
         Ok(())
     }
 
+    async fn reordenar_puntos(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PuntoOrdenId, u16)],
+    ) -> AppResult<()> {
+        let (ids, ordenes) =
+            posiciones_en_columnas(posiciones.iter().map(|(i, o)| (i.as_uuid(), *o)))?;
+        // `UNIQUE (reunion_id, orden)` no es diferible: primero se apartan los puntos que se
+        // mueven y luego se les da su posición final.
+        sqlx::query!(
+            "UPDATE puntos_orden_dia SET orden = orden + $3
+             WHERE reunion_id = $1 AND id = ANY($2)",
+            reunion.as_uuid(),
+            &ids,
+            APARTAR_ORDEN,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        sqlx::query!(
+            "UPDATE puntos_orden_dia p SET orden = n.orden
+             FROM UNNEST($2::uuid[], $3::smallint[]) AS n(id, orden)
+             WHERE p.id = n.id AND p.reunion_id = $1",
+            reunion.as_uuid(),
+            &ids,
+            &ordenes,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(|e| error_escritura(e, "ya hay un punto con ese orden", "reunión"))?;
+        Ok(())
+    }
+
     async fn eliminar_punto(&mut self, id: PuntoOrdenId) -> AppResult<bool> {
         Ok(
             sqlx::query!("DELETE FROM puntos_orden_dia WHERE id = $1", id.as_uuid())
@@ -1219,6 +1269,30 @@ impl RepositorioAsambleas for TransaccionPg {
             por.map(CuentaId::as_uuid),
             asistente.map(AsistenteId::as_uuid),
             motivo,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn corregir_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query!(
+            "UPDATE autorregistros_asamblea
+             SET nombre = $2, documento = $3, telefono = $4, correo = $5
+             WHERE id = $1 AND estado = 'pendiente'",
+            id.as_uuid(),
+            nombre,
+            documento,
+            telefono,
+            correo,
         )
         .execute(&mut *self.tx)
         .await
@@ -1865,6 +1939,37 @@ impl RepositorioAsambleas for TransaccionPg {
             .map_err(|e| error_escritura(e, "pregunta inválida", "punto"))?;
         }
         self.insertar_opciones(p).await
+    }
+
+    async fn reordenar_preguntas(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PreguntaId, u16)],
+    ) -> AppResult<()> {
+        let (ids, ordenes) =
+            posiciones_en_columnas(posiciones.iter().map(|(i, o)| (i.as_uuid(), *o)))?;
+        sqlx::query!(
+            "UPDATE preguntas SET orden = orden + $3
+             WHERE reunion_id = $1 AND id = ANY($2)",
+            reunion.as_uuid(),
+            &ids,
+            APARTAR_ORDEN,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        sqlx::query!(
+            "UPDATE preguntas p SET orden = n.orden
+             FROM UNNEST($2::uuid[], $3::smallint[]) AS n(id, orden)
+             WHERE p.id = n.id AND p.reunion_id = $1",
+            reunion.as_uuid(),
+            &ids,
+            &ordenes,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(|e| error_escritura(e, "ya hay una pregunta con ese orden", "reunión"))?;
+        Ok(())
     }
 
     async fn eliminar_pregunta(&mut self, id: PreguntaId) -> AppResult<bool> {

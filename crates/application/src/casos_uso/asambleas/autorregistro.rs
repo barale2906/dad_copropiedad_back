@@ -50,6 +50,8 @@ pub(crate) const ACCION_APROBAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.autorregistro.aprobar");
 pub(crate) const ACCION_RECHAZAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.autorregistro.rechazar");
+pub(crate) const ACCION_CORREGIR: AccionAuditoria =
+    AccionAuditoria::new("asambleas.autorregistro.corregir");
 pub(crate) const ACCION_CODIGOS: AccionAuditoria =
     AccionAuditoria::new("asambleas.codigos_registro.generar");
 
@@ -315,6 +317,46 @@ pub struct SolicitudAutorregistro {
     pub correo: Option<String>,
 }
 
+/// Nombre, documento y contacto ya validados y normalizados de quien se registra.
+struct DatosPersonales {
+    nombre: String,
+    documento: String,
+    telefono: Option<String>,
+    correo: Option<String>,
+}
+
+impl DatosPersonales {
+    /// Los mismos datos y reglas al registrarse que al corregirlos en la mesa.
+    fn validar(
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
+    ) -> AppResult<Self> {
+        let nombre = texto("nombre", nombre, 120)?;
+        let documento = Documento::new(documento)?.as_str().to_owned();
+        let telefono = match telefono.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => Some(normalizar_telefono(t)?.as_str().to_owned()),
+            None => None,
+        };
+        let correo = match texto_opcional("correo", correo, 254)? {
+            Some(c) => Some(DireccionCorreo::new(&c)?.as_str().to_owned()),
+            None => None,
+        };
+        if telefono.is_none() && correo.is_none() {
+            return Err(AppError::Validacion(
+                "escriba un celular o un correo para contactarlo".into(),
+            ));
+        }
+        Ok(Self {
+            nombre,
+            documento,
+            telefono,
+            correo,
+        })
+    }
+}
+
 /// Verificación del código de un bien. Si falla, quien llama debe **confirmar la transacción**
 /// antes de devolver el error: los intentos fallidos tienen que quedar guardados.
 enum Verificacion {
@@ -389,26 +431,17 @@ where
     U: UnidadDeTrabajo,
     U::Transaccion: TxAsambleas,
 {
-    let nombre = texto("nombre", &s.nombre, 120)?;
-    let documento = Documento::new(&s.documento)?.as_str().to_owned();
-    let telefono = match s
-        .telefono
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => Some(normalizar_telefono(t)?.as_str().to_owned()),
-        None => None,
-    };
-    let correo = match texto_opcional("correo", s.correo.as_deref(), 254)? {
-        Some(c) => Some(DireccionCorreo::new(&c)?.as_str().to_owned()),
-        None => None,
-    };
-    if telefono.is_none() && correo.is_none() {
-        return Err(AppError::Validacion(
-            "escriba un celular o un correo para contactarlo".into(),
-        ));
-    }
+    let DatosPersonales {
+        nombre,
+        documento,
+        telefono,
+        correo,
+    } = DatosPersonales::validar(
+        &s.nombre,
+        &s.documento,
+        s.telefono.as_deref(),
+        s.correo.as_deref(),
+    )?;
     let ahora = reloj.ahora();
     let mut tx = abrir(unidad, reloj, ctx).await?;
     let r = reunion_de(&mut tx, s.reunion_id).await?;
@@ -749,6 +782,72 @@ where
     tx.avisar_en_vivo(reunion).await?;
     tx.confirmar().await?;
     Ok(resultado)
+}
+
+/// Datos que la mesa corrige de un autorregistro pendiente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorreccionAutorregistro {
+    pub nombre: String,
+    pub documento: String,
+    /// Celular. Con el correo, al menos uno de los dos.
+    pub telefono: Option<String>,
+    pub correo: Option<String>,
+}
+
+/// Corrige desde la mesa los datos de un autorregistro **pendiente** (nombre, documento, celular
+/// o correo mal escritos) antes de aprobarlo. Con el documento corregido, la aprobación vuelve a
+/// compararlo con el representante del padrón. Un autorregistro ya resuelto no se edita: el
+/// asistente que nació de él es un registro de la mesa.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.registrar`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si ya estaba aprobado o rechazado; [`AppError::Validacion`] si falta
+/// el nombre, el documento o un medio de contacto, o alguno no es válido.
+pub async fn corregir_autorregistro<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+    id: AutorregistroId,
+    c: CorreccionAutorregistro,
+) -> AppResult<()>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasRegistrar)?;
+    let datos = DatosPersonales::validar(
+        &c.nombre,
+        &c.documento,
+        c.telefono.as_deref(),
+        c.correo.as_deref(),
+    )?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let a = autorregistro_de(&mut tx, reunion, id).await?;
+    if a.estado != EstadoAutorregistro::Pendiente {
+        return Err(AppError::Conflicto(
+            "solo se corrige un registro pendiente de validar".into(),
+        ));
+    }
+    tx.corregir_autorregistro(
+        id,
+        &datos.nombre,
+        &datos.documento,
+        datos.telefono.as_deref(),
+        datos.correo.as_deref(),
+    )
+    .await?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_CORREGIR, "autorregistro", id.as_uuid()).con_detalle(
+            DetalleAuditoria::vacio()
+                .con("con_whatsapp", datos.telefono.is_some())?
+                .con("con_buzon", datos.correo.is_some())?,
+        ),
+    )
+    .await?;
+    tx.avisar_en_vivo(reunion).await?;
+    tx.confirmar().await
 }
 
 /// Rechaza un autorregistro pendiente: el bien queda libre para otro registro.

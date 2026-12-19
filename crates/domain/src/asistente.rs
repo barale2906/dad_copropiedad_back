@@ -210,6 +210,13 @@ mod tests {
     }
 
     #[test]
+    fn el_rotulo_sin_prefijo_es_solo_numeros() {
+        let codigo = CodigoRotulo::numerado("", 42, 4).unwrap();
+        assert_eq!(codigo.as_str(), "0042");
+        assert!(codigo.as_str().chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
     fn poderes_vigentes_y_transiciones() {
         assert!(EstadoPoder::Pendiente.vigente() && EstadoPoder::Verificado.vigente());
         assert!(!EstadoPoder::Revocado.vigente());

@@ -22,7 +22,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::dto::{PreguntaRespuesta, ReglaDto, VotoRespuesta, exigir};
+use super::dto::{OrdenPeticion, PreguntaRespuesta, ReglaDto, VotoRespuesta, exigir};
 use crate::{
     error::{ApiError, ApiResult, ErrorRespuesta},
     extractores::{Json, Path},
@@ -34,6 +34,7 @@ use crate::{
 pub fn rutas() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(listar, crear))
+        .routes(routes!(reordenar))
         .routes(routes!(editar, eliminar))
         .routes(routes!(estado))
         .routes(routes!(votar))
@@ -145,6 +146,41 @@ pub async fn listar(
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
+    )
+    .await?;
+    Ok(Json(v.into_iter().map(Into::into).collect()))
+}
+
+/// Reordena las preguntas que aún no se abren (arrastrar y soltar), antes o durante la reunión.
+/// Devuelve todas las preguntas en su orden.
+#[utoipa::path(
+    operation_id = "reordenar_preguntas",
+    put,
+    path = "/asambleas/{reunion_id}/preguntas/orden",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
+    request_body = OrdenPeticion,
+    responses(
+        (status = OK, description = "Preguntas en su nuevo orden", body = Vec<PreguntaRespuesta>),
+        (status = CONFLICT, description = "La reunión ya terminó (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "`ids` no es exactamente el conjunto de preguntas en borrador (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn reordenar(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<OrdenPeticion>,
+) -> ApiResult<Json<Vec<PreguntaRespuesta>>> {
+    let orden: Vec<PreguntaId> = p.ids.into_iter().map(PreguntaId::from_uuid).collect();
+    let v = uc::reordenar_preguntas(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+        &orden,
     )
     .await?;
     Ok(Json(v.into_iter().map(Into::into).collect()))

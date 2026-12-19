@@ -7,8 +7,8 @@
 
 use application::{
     casos_uso::asambleas::autorregistro::{
-        self as uc, AprobacionAutorregistro, EstadoRegistroPublico, FichaRegistroPublico,
-        FilaAutorregistro, SolicitudAutorregistro,
+        self as uc, AprobacionAutorregistro, CorreccionAutorregistro, EstadoRegistroPublico,
+        FichaRegistroPublico, FilaAutorregistro, SolicitudAutorregistro,
     },
     puertos::{RelojSistema, asambleas::Autorregistro},
 };
@@ -40,6 +40,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(autorregistrar))
         .routes(routes!(estado_autorregistro))
         .routes(routes!(listar))
+        .routes(routes!(corregir))
         .routes(routes!(aprobar))
         .routes(routes!(rechazar))
         .routes(routes!(hoja_codigos))
@@ -336,6 +337,63 @@ pub async fn listar(
     )
     .await?;
     Ok(Json(filas.into_iter().map(Into::into).collect()))
+}
+
+/// Datos corregidos de un autorregistro pendiente.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = CorreccionAutorregistroPeticion)]
+pub struct CorreccionPeticion {
+    /// Nombre completo (dato personal).
+    #[schema(example = "María Pérez")]
+    pub nombre: String,
+    /// Documento de identidad (dato personal).
+    #[schema(example = "52123456")]
+    pub documento: String,
+    /// Celular; con el correo, al menos uno de los dos.
+    pub telefono: Option<String>,
+    pub correo: Option<String>,
+}
+
+/// Corrige los datos de un registro adelantado que sigue pendiente (un documento o un celular
+/// mal escritos) para poder aprobarlo. Reemplaza los cuatro datos; con el documento corregido, la
+/// aprobación lo compara de nuevo con el representante del padrón.
+#[utoipa::path(
+    operation_id = "corregir_autorregistro",
+    patch,
+    path = "/asambleas/{reunion_id}/autorregistros/{autorregistro_id}",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión"), ("autorregistro_id" = Uuid, Path, description = "Autorregistro")),
+    request_body = CorreccionPeticion,
+    responses(
+        (status = NO_CONTENT, description = "Corregido"),
+        (status = NOT_FOUND, description = "No existe (`no_encontrado`)", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Ya estaba aprobado o rechazado (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Nombre, documento o contacto inválidos (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn corregir(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid, Uuid)>,
+    Json(p): Json<CorreccionPeticion>,
+) -> ApiResult<StatusCode> {
+    uc::corregir_autorregistro(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+        AutorregistroId::from_uuid(ruta.2),
+        CorreccionAutorregistro {
+            nombre: p.nombre,
+            documento: p.documento,
+            telefono: p.telefono,
+            correo: p.correo,
+        },
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Aprobación de un autorregistro.

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE preguntas SET orden = orden + $3\n             WHERE reunion_id = $1 AND id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71506a7088d5564815853e79f5b617dc74c039c9a12332432fa88672042bcf03"
+}

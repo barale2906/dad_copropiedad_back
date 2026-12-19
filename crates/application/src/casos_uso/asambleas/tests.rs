@@ -20,14 +20,15 @@ use super::{
         registrar_reingreso, registrar_salida, votar_con_papeleta,
     },
     reuniones::{
-        DatosPunto, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
+        DatosPunto, DatosSegunda, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
         confirmar_recibo_convocatoria, constancias_convocatoria, convocar, convocar_segunda,
-        crear_reunion, eliminar_punto, guardar_punto, instalar, reenviar_convocatoria,
-        ver_recibo_convocatoria, ver_reunion,
+        crear_reunion, eliminar_punto, guardar_punto, instalar, proponer_segunda,
+        reenviar_convocatoria, reordenar_puntos, ver_recibo_convocatoria, ver_reunion,
     },
     votaciones::{
         DefinicionPregunta, NuevaOpcion, SolicitudVoto, Votante, abrir_pregunta, aplicar_eleccion,
         cerrar_pregunta, cerrar_vencidas, crear_pregunta, detalle_votos, emitir_voto,
+        listar_preguntas, reordenar_preguntas,
     },
     whatsapp::{
         ResultadoAsamblea, ServiciosAsamblea, atender_mensaje_asamblea, id_voto, payload_confirmar,
@@ -444,6 +445,7 @@ async fn no_instala_sin_quorum_y_convoca_la_segunda_al_tercer_dia_habil() {
         &reloj(),
         &e.ctx,
         r.id,
+        None,
         EnvioConvocatoriaOpciones::default(),
     )
     .await
@@ -1571,6 +1573,325 @@ async fn solo_la_ordinaria_que_se_reune_carga_el_orden_del_dia_estandar() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Segunda convocatoria revisada, orden de puntos y preguntas, preguntas base
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn la_segunda_convocatoria_se_propone_y_se_envia_con_los_datos_revisados() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 1, &[]).await.expect("registra 0.25");
+
+    let propuesta = proponer_segunda(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("propone");
+    let local = propuesta
+        .fecha_programada
+        .with_timezone(&domain::reserva::Tz::bogota());
+    assert_eq!(local.hour(), 20, "la propuesta legal es a las 8:00 p. m.");
+    assert_eq!(propuesta.lugar.as_deref(), Some("Salón comunal"));
+    // Proponer no crea ni cancela nada.
+    assert_eq!(e.unidad.datos().asambleas.reuniones.len(), 1);
+
+    let elegidos = DatosSegunda {
+        fecha_programada: propuesta.fecha_programada + Duration::days(2),
+        lugar: Some("Club house".into()),
+        enlace_video: Some("https://meet.example/abc".into()),
+    };
+    let segunda = convocar_segunda(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        r.id,
+        Some(elegidos.clone()),
+        EnvioConvocatoriaOpciones::default(),
+    )
+    .await
+    .expect("segunda");
+    assert_eq!(segunda.reunion.fecha_programada, elegidos.fecha_programada);
+    assert_eq!(segunda.reunion.lugar.as_deref(), Some("Club house"));
+    assert_eq!(
+        segunda.reunion.enlace_video.as_deref(),
+        Some("https://meet.example/abc")
+    );
+    assert_eq!(segunda.reunion.estado, EstadoReunion::Convocada);
+}
+
+#[tokio::test]
+async fn la_segunda_convocatoria_no_acepta_una_fecha_pasada_ni_anterior_a_la_primera() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 1, &[]).await.expect("registra 0.25");
+    for fecha in [ahora() - Duration::days(1), r.fecha_programada] {
+        let err = convocar_segunda(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            Some(DatosSegunda {
+                fecha_programada: fecha,
+                lugar: None,
+                enlace_video: None,
+            }),
+            EnvioConvocatoriaOpciones::default(),
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::Validacion(_))), "{fecha}");
+    }
+    // Nada quedó a medias: la primera sigue en registro.
+    let original = e
+        .unidad
+        .datos()
+        .asambleas
+        .reuniones
+        .into_iter()
+        .find(|x| x.id == r.id)
+        .expect("primera");
+    assert_eq!(original.estado, EstadoReunion::EnRegistro);
+}
+
+#[tokio::test]
+async fn no_se_propone_la_segunda_si_hay_quorum() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 0, &[1]).await.expect("registra 0.55");
+    let err = proponer_segunda(&e.unidad, &reloj(), &e.ctx, r.id).await;
+    assert!(matches!(err, Err(AppError::Conflicto(m)) if m.contains("quórum")));
+}
+
+#[tokio::test]
+async fn reordena_los_puntos_pendientes_y_respeta_los_ya_tratados() {
+    let e = entorno();
+    let r = crear_reunion(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+    )
+    .await
+    .expect("crea");
+    let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("ve")
+        .puntos;
+    let mut ids: Vec<_> = puntos.iter().map(|p| p.id).collect();
+    // El último pasa al primer lugar.
+    let ultimo = ids.pop().expect("hay puntos");
+    ids.insert(0, ultimo);
+    let nuevo = reordenar_puntos(&e.unidad, &reloj(), &e.ctx, r.id, &ids)
+        .await
+        .expect("reordena");
+    assert_eq!(nuevo.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
+    assert!(
+        nuevo
+            .iter()
+            .enumerate()
+            .all(|(i, p)| usize::from(p.orden) == i + 1)
+    );
+
+    // Un id repetido o faltante se rechaza y no cambia nada.
+    let mut incompleto = ids.clone();
+    incompleto.pop();
+    for malo in [incompleto, vec![ids[0]; ids.len()]] {
+        let err = reordenar_puntos(&e.unidad, &reloj(), &e.ctx, r.id, &malo).await;
+        assert!(matches!(err, Err(AppError::Dominio(_))));
+    }
+}
+
+#[tokio::test]
+async fn durante_la_reunion_los_puntos_tratados_conservan_su_lugar() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 0, &[1]).await.expect("registra 0.55");
+    let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("instala");
+    let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("ve")
+        .puntos;
+    // El primer punto ya se trató: solo los demás se pueden mover.
+    super::reuniones::cambiar_estado_punto(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        r.id,
+        puntos[0].id,
+        domain::EstadoPunto::EnCurso,
+    )
+    .await
+    .expect("en curso");
+    let mut pendientes: Vec<_> = puntos[1..].iter().map(|p| p.id).collect();
+    pendientes.reverse();
+    let nuevo = reordenar_puntos(&e.unidad, &reloj(), &e.ctx, r.id, &pendientes)
+        .await
+        .expect("reordena");
+    assert_eq!(nuevo[0].id, puntos[0].id, "el punto en curso no se mueve");
+    assert_eq!(
+        nuevo[1..].iter().map(|p| p.id).collect::<Vec<_>>(),
+        pendientes
+    );
+    // Incluir el punto en curso no es válido.
+    let con_tratado: Vec<_> = nuevo.iter().map(|p| p.id).collect();
+    assert!(
+        reordenar_puntos(&e.unidad, &reloj(), &e.ctx, r.id, &con_tratado)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn sin_permiso_no_se_reordena() {
+    let e = entorno();
+    let r = crear_reunion(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+    )
+    .await
+    .expect("crea");
+    let sin_permiso = Contexto::de_cuenta(
+        e.ctx.tenant_id,
+        CuentaId::nuevo(),
+        ConjuntoPermisos::vacio(),
+    );
+    assert!(matches!(
+        reordenar_puntos(&e.unidad, &reloj(), &sin_permiso, r.id, &[]).await,
+        Err(AppError::SinPermiso(_))
+    ));
+    assert!(matches!(
+        reordenar_preguntas(&e.unidad, &reloj(), &sin_permiso, r.id, &[]).await,
+        Err(AppError::SinPermiso(_))
+    ));
+}
+
+#[tokio::test]
+async fn la_ordinaria_nace_con_las_tres_preguntas_base_ligadas_a_su_punto() {
+    let e = entorno();
+    let r = crear_reunion(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+    )
+    .await
+    .expect("crea");
+    let preguntas = listar_preguntas(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("lista");
+    let enunciados: Vec<_> = preguntas
+        .iter()
+        .map(|p| p.pregunta.enunciado.as_str())
+        .collect();
+    assert_eq!(
+        enunciados,
+        [
+            "¿Aprueba el orden del día?",
+            "¿Aprueba los estados financieros del período 2025?",
+            "¿Aprueba el presupuesto para el año 2026?",
+        ]
+    );
+    assert!(preguntas.iter().all(|p| {
+        p.pregunta.tipo == TipoPregunta::SiNo
+            && p.pregunta.estado == domain::EstadoPregunta::Borrador
+            && p.pregunta.opciones.len() == 3
+    }));
+    let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("ve")
+        .puntos;
+    let punto_de = |q: usize| {
+        let id = preguntas[q].punto_id.expect("ligada a un punto");
+        puntos
+            .iter()
+            .find(|p| p.id == id)
+            .expect("punto")
+            .titulo
+            .clone()
+    };
+    assert!(punto_de(0).contains("orden del día"));
+    assert!(punto_de(1).contains("estados financieros"));
+    assert!(punto_de(2).contains("presupuesto"));
+}
+
+#[tokio::test]
+async fn solo_la_ordinaria_que_se_reune_carga_las_preguntas_base() {
+    let e = entorno();
+    let mut extraordinaria = nueva(Modalidad::Presencial, ConfiguracionReunion::default());
+    extraordinaria.tipo = TipoReunion::Extraordinaria;
+    let mut escrita = nueva(Modalidad::Escrita, ConfiguracionReunion::default());
+    escrita.plazo_respuesta = Some(escrita.fecha_programada + Duration::days(10));
+    for n in [extraordinaria, escrita] {
+        let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+            .await
+            .expect("crea");
+        let preguntas = listar_preguntas(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("lista");
+        assert!(preguntas.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn reordena_las_preguntas_en_borrador_y_las_abiertas_conservan_su_lugar() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 0, &[1]).await.expect("registra 0.55");
+    let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("instala");
+    let base = listar_preguntas(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("lista");
+    assert_eq!(base.len(), 3);
+    // La primera se abre: queda fija; las otras dos se intercambian.
+    abrir_pregunta(&e.unidad, &reloj(), &e.ctx, r.id, base[0].pregunta.id)
+        .await
+        .expect("abre");
+    let orden = [base[2].pregunta.id, base[1].pregunta.id];
+    let nuevas = reordenar_preguntas(&e.unidad, &reloj(), &e.ctx, r.id, &orden)
+        .await
+        .expect("reordena");
+    assert_eq!(
+        nuevas.iter().map(|p| p.pregunta.id).collect::<Vec<_>>(),
+        [
+            base[0].pregunta.id,
+            base[2].pregunta.id,
+            base[1].pregunta.id
+        ]
+    );
+    // La abierta no se puede incluir.
+    let con_abierta = [
+        base[0].pregunta.id,
+        base[2].pregunta.id,
+        base[1].pregunta.id,
+    ];
+    assert!(
+        reordenar_preguntas(&e.unidad, &reloj(), &e.ctx, r.id, &con_abierta)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn una_pregunta_nueva_se_agrega_despues_de_las_base() {
+    let e = entorno();
+    let r = crear_reunion(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        nueva(Modalidad::Presencial, ConfiguracionReunion::default()),
+    )
+    .await
+    .expect("crea");
+    let nueva_pregunta = crear_pregunta(&e.unidad, &reloj(), &e.ctx, r.id, si_no())
+        .await
+        .expect("crea pregunta");
+    assert_eq!(nueva_pregunta.orden, 4);
+}
+
 /// Texto de los correos de convocatoria encolados.
 fn correos(e: &Entorno) -> Vec<String> {
     e.unidad
@@ -1697,9 +2018,9 @@ mod autorregistro {
     use super::*;
     use crate::{
         casos_uso::asambleas::autorregistro::{
-            AprobacionAutorregistro, SolicitudAutorregistro, aprobar_autorregistro, autorregistrar,
-            consultar_autorregistro, listar_autorregistros, rechazar_autorregistro,
-            regenerar_codigos, ver_registro_publico,
+            AprobacionAutorregistro, CorreccionAutorregistro, SolicitudAutorregistro,
+            aprobar_autorregistro, autorregistrar, consultar_autorregistro, corregir_autorregistro,
+            listar_autorregistros, rechazar_autorregistro, regenerar_codigos, ver_registro_publico,
         },
         puertos::asambleas::Autorregistro,
     };
@@ -2451,6 +2772,132 @@ mod autorregistro {
         assert_eq!(f.representante_nombre.as_deref(), Some("Propietario 2"));
         assert_eq!(f.representante_documento.as_deref(), Some("****2000"));
         assert!(f.documento_coincide);
+    }
+
+    fn correccion(documento: &str) -> CorreccionAutorregistro {
+        CorreccionAutorregistro {
+            nombre: "Ana María Pérez".into(),
+            documento: documento.into(),
+            telefono: Some("3109998877".into()),
+            correo: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn la_mesa_corrige_un_registro_pendiente_y_entonces_entra_como_propietario() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "999999999"),
+        )
+        .await
+        .expect("se registra con un documento errado");
+        let fila = |e: &Entorno| {
+            let (u, c) = (e.unidad.clone(), e.ctx.clone());
+            let id = r.id;
+            async move {
+                listar_autorregistros(&u, &reloj(), &c, id)
+                    .await
+                    .expect("lista")
+                    .remove(0)
+            }
+        };
+        assert!(
+            !fila(&e).await.documento_coincide,
+            "entraría como apoderado"
+        );
+
+        corregir_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            correccion("101000000"),
+        )
+        .await
+        .expect("corrige");
+        let f = fila(&e).await;
+        assert!(f.documento_coincide, "ahora es el del propietario");
+        assert_eq!(f.autorregistro.nombre, "Ana María Pérez");
+        assert_eq!(f.autorregistro.telefono.as_deref(), Some("573109998877"));
+        assert!(f.autorregistro.correo.is_none());
+
+        let res = aprobar_autorregistro(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            r.id,
+            a.id,
+            AprobacionAutorregistro::default(),
+            Some(WEB),
+        )
+        .await
+        .expect("aprueba");
+        assert_eq!(
+            res.asistente.bienes[0].calidad,
+            domain::CalidadRepresentacion::Propietario
+        );
+    }
+
+    #[tokio::test]
+    async fn no_se_corrige_un_registro_resuelto_ni_con_datos_invalidos_ni_sin_permiso() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let a = autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo_de(&e, &r, 0), "101000000"),
+        )
+        .await
+        .expect("se registra");
+
+        let sin_contacto = CorreccionAutorregistro {
+            telefono: None,
+            correo: None,
+            ..correccion("101000000")
+        };
+        assert!(matches!(
+            corregir_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, a.id, sin_contacto).await,
+            Err(AppError::Validacion(_))
+        ));
+        let sin_permiso = Contexto::de_cuenta(
+            e.ctx.tenant_id,
+            CuentaId::nuevo(),
+            ConjuntoPermisos::vacio(),
+        );
+        assert!(matches!(
+            corregir_autorregistro(
+                &e.unidad,
+                &reloj(),
+                &sin_permiso,
+                r.id,
+                a.id,
+                correccion("1")
+            )
+            .await,
+            Err(AppError::SinPermiso(_))
+        ));
+
+        rechazar_autorregistro(&e.unidad, &reloj(), &e.ctx, r.id, a.id, None)
+            .await
+            .expect("rechaza");
+        assert!(matches!(
+            corregir_autorregistro(
+                &e.unidad,
+                &reloj(),
+                &e.ctx,
+                r.id,
+                a.id,
+                correccion("101000000")
+            )
+            .await,
+            Err(AppError::Conflicto(_))
+        ));
     }
 
     #[tokio::test]

@@ -274,6 +274,22 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         Ok(())
     }
 
+    async fn reordenar_puntos(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PuntoOrdenId, u16)],
+    ) -> AppResult<()> {
+        for (r, p) in &mut self.datos.asambleas.puntos {
+            if *r != reunion {
+                continue;
+            }
+            if let Some((_, orden)) = posiciones.iter().find(|(id, _)| *id == p.id) {
+                p.orden = *orden;
+            }
+        }
+        Ok(())
+    }
+
     async fn eliminar_punto(&mut self, id: PuntoOrdenId) -> AppResult<bool> {
         let antes = self.a().puntos.len();
         self.datos.asambleas.puntos.retain(|(_, p)| p.id != id);
@@ -577,6 +593,29 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             a.resuelto_por = por;
             a.asistente_id = asistente;
             a.motivo = motivo.map(str::to_owned);
+        }
+        Ok(())
+    }
+
+    async fn corregir_autorregistro(
+        &mut self,
+        id: domain::AutorregistroId,
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
+    ) -> AppResult<()> {
+        if let Some(a) = self
+            .datos
+            .asambleas
+            .autorregistros
+            .iter_mut()
+            .find(|a| a.id == id)
+        {
+            a.nombre = nombre.to_owned();
+            a.documento = documento.to_owned();
+            a.telefono = telefono.map(str::to_owned);
+            a.correo = correo.map(str::to_owned);
         }
         Ok(())
     }
@@ -997,6 +1036,22 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             v.push(p.clone());
         } else if let Some(x) = v.iter_mut().find(|x| x.pregunta.id == p.pregunta.id) {
             *x = p.clone();
+        }
+        Ok(())
+    }
+
+    async fn reordenar_preguntas(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PreguntaId, u16)],
+    ) -> AppResult<()> {
+        for p in &mut self.datos.asambleas.preguntas {
+            if p.pregunta.reunion_id != reunion {
+                continue;
+            }
+            if let Some((_, orden)) = posiciones.iter().find(|(id, _)| *id == p.pregunta.id) {
+                p.orden = *orden;
+            }
         }
         Ok(())
     }

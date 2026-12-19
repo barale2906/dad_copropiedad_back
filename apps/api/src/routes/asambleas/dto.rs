@@ -667,3 +667,12 @@ pub fn exigir(cond: bool, mensaje: &str) -> ApiResult<()> {
         Err(ApiError::PeticionInvalida(mensaje.into()))
     }
 }
+
+/// Orden deseado: los ids de lo que se puede mover, en la secuencia nueva.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = NuevoOrdenAsamblea)]
+pub struct OrdenPeticion {
+    /// Ids de los elementos movibles (puntos `pendiente` o preguntas en `borrador`), en el orden
+    /// nuevo. Debe traer cada uno exactamente una vez: lo que ya se trató conserva su lugar.
+    pub ids: Vec<Uuid>,
+}

@@ -72,7 +72,7 @@ impl DisposicionRotulos {
             ((celda - relleno) / (f64::from(modulos) + 20.0)).min(Self::MODULO_MAXIMO_MM);
         if modulo_mm < Self::MODULO_MINIMO_MM {
             return Err(AppError::Validacion(format!(
-                "con {por_fila} rótulos por línea las barras quedan muy finas para leerse: use menos por línea o un prefijo más corto"
+                "con {por_fila} rótulos por línea las barras quedan muy finas para leerse: use menos por línea o un prefijo más corto (o ninguno)"
             )));
         }
         Ok(Self {
