@@ -479,6 +479,25 @@ async fn hoja_de_rotulos_en_pdf(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn los_rotulos_no_exigen_prefijo_y_salen_solo_con_numeros(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 1, "1").await;
+    for cuerpo in [
+        json!({ "desde": 1, "cantidad": 12 }),
+        json!({ "prefijo": "", "desde": 1, "cantidad": 12, "copias": 3, "por_fila": 3 }),
+    ] {
+        let req = Request::post(format!("{}/asambleas/rotulos", ph.base))
+            .header(header::AUTHORIZATION, format!("Bearer {}", ph.admin))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(cuerpo.to_string()))
+            .expect("petición");
+        let res = ph.api.router.clone().oneshot(req).await.expect("router");
+        assert_eq!(res.status(), StatusCode::OK, "{cuerpo}");
+        let b = to_bytes(res.into_body(), usize::MAX).await.expect("cuerpo");
+        assert!(b.starts_with(b"%PDF-"));
+    }
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn los_rotulos_se_imprimen_con_ejemplares_y_por_linea_y_se_validan_los_limites(pool: PgPool) {
     let (ph, _, _) = ph_con_bienes(pool, 1, "1").await;
     let pedir = |cuerpo: serde_json::Value| {
@@ -1147,6 +1166,283 @@ async fn la_asamblea_ordinaria_se_crea_con_su_orden_del_dia_estandar(pool: PgPoo
     assert!(detalle["puntos"].as_array().expect("puntos").is_empty());
 }
 
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn la_ordinaria_trae_las_preguntas_base_y_el_orden_se_cambia_arrastrando(pool: PgPool) {
+    let (ph, _, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+    let creada = ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Ordinaria", "tipo": "ordinaria", "modalidad": "presencial",
+            "fecha_programada": fecha, "lugar": "Salón comunal"
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let r = id(&creada);
+
+    // Preguntas base, en orden y ligadas a su punto.
+    let preguntas = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/preguntas"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let enunciados: Vec<&str> = preguntas
+        .as_array()
+        .expect("preguntas")
+        .iter()
+        .map(|p| p["enunciado"].as_str().expect("enunciado"))
+        .collect();
+    assert_eq!(enunciados.len(), 3);
+    assert_eq!(enunciados[0], "¿Aprueba el orden del día?");
+    assert!(enunciados[1].starts_with("¿Aprueba los estados financieros del período "));
+    assert!(enunciados[2].starts_with("¿Aprueba el presupuesto para el año "));
+    assert!(preguntas[0]["punto_id"].is_string());
+
+    // Arrastrar: la última pregunta pasa al primer lugar.
+    let ids: Vec<String> = preguntas
+        .as_array()
+        .expect("preguntas")
+        .iter()
+        .map(id)
+        .collect();
+    let nuevo_orden = vec![ids[2].clone(), ids[0].clone(), ids[1].clone()];
+    let reordenadas = ok(
+        &ph,
+        Method::PUT,
+        &format!("/asambleas/{r}/preguntas/orden"),
+        Some(json!({ "ids": nuevo_orden })),
+        StatusCode::OK,
+    )
+    .await;
+    let despues: Vec<String> = reordenadas
+        .as_array()
+        .expect("preguntas")
+        .iter()
+        .map(id)
+        .collect();
+    assert_eq!(despues, nuevo_orden);
+    let persistido = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/preguntas"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        persistido
+            .as_array()
+            .expect("preguntas")
+            .iter()
+            .map(id)
+            .collect::<Vec<_>>(),
+        nuevo_orden,
+        "el orden queda guardado"
+    );
+
+    // Lo mismo con el orden del día: el último punto pasa al principio.
+    let detalle = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let mut puntos: Vec<String> = detalle["puntos"]
+        .as_array()
+        .expect("puntos")
+        .iter()
+        .map(id)
+        .collect();
+    let ultimo = puntos.pop().expect("hay puntos");
+    puntos.insert(0, ultimo);
+    let nuevos = ok(
+        &ph,
+        Method::PUT,
+        &format!("/asambleas/{r}/puntos/orden"),
+        Some(json!({ "ids": puntos })),
+        StatusCode::OK,
+    )
+    .await;
+    let nuevos = nuevos.as_array().expect("puntos");
+    assert_eq!(nuevos.iter().map(id).collect::<Vec<_>>(), puntos);
+    assert!(nuevos.iter().enumerate().all(|(i, p)| p["orden"] == i + 1));
+
+    // Una lista incompleta es una validación fallida y no cambia nada.
+    let (s, _) = ph
+        .pedir(
+            Method::PUT,
+            &format!("/asambleas/{r}/puntos/orden"),
+            Some(json!({ "ids": [puntos[0]] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _) = ph
+        .pedir(
+            Method::PUT,
+            &format!("/asambleas/{r}/preguntas/orden"),
+            Some(json!({ "ids": [Uuid::now_v7()] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn la_segunda_convocatoria_se_revisa_y_se_envia_con_la_fecha_y_el_lugar_elegidos(
+    pool: PgPool,
+) {
+    let (ph, _, _) = ph_con_bienes(pool, 3, "0.3").await;
+    let r = en_registro(&ph).await;
+
+    let vista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/segunda-convocatoria"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let propuesta = &vista["propuesta"];
+    assert_eq!(propuesta["lugar"], "Salón comunal");
+    let propuesta_fecha: chrono::DateTime<chrono::Utc> = propuesta["fecha_programada"]
+        .as_str()
+        .expect("fecha")
+        .parse()
+        .expect("fecha RFC 3339");
+    // Revisar no cambia nada: la primera sigue en registro.
+    let primera = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(primera["reunion"]["estado"], "en_registro");
+
+    // La fecha pasada se rechaza.
+    let (s, _) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/segunda-convocatoria"),
+            Some(json!({ "datos": {
+                "fecha_programada": (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339(),
+                "lugar": "Salón comunal"
+            } })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let nueva_fecha = propuesta_fecha + chrono::Duration::days(1);
+    let c = ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/segunda-convocatoria"),
+        Some(json!({
+            "whatsapp": false,
+            "datos": {
+                "fecha_programada": nueva_fecha.to_rfc3339(),
+                "lugar": "Club house", "enlace_video": "https://meet.example/xyz"
+            }
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let segunda = &c["reunion"];
+    assert_eq!(segunda["convocatoria"], "segunda");
+    assert_eq!(segunda["lugar"], "Club house");
+    assert_eq!(segunda["enlace_video"], "https://meet.example/xyz");
+    let guardada: chrono::DateTime<chrono::Utc> = segunda["fecha_programada"]
+        .as_str()
+        .expect("fecha")
+        .parse()
+        .expect("fecha");
+    assert_eq!(guardada, nueva_fecha);
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn la_mesa_corrige_un_registro_adelantado_pendiente_antes_de_aprobarlo(pool: PgPool) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 2, "0.5").await;
+    let r = mixta_convocada(&ph).await;
+    let codigo = codigo_de_bien(&ph, &r, &bienes[0]).await;
+    publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/autorregistro"),
+        Some(solicitud_registro("B-0000", &codigo, "999999")),
+    )
+    .await;
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let id_fila = lista[0]["id"].as_str().expect("id").to_owned();
+    let ruta = format!("/asambleas/{r}/autorregistros/{id_fila}");
+
+    ok(
+        &ph,
+        Method::PATCH,
+        &ruta,
+        Some(json!({
+            "nombre": "Ana María Pérez", "documento": "52123456",
+            "telefono": "3109998877", "correo": null
+        })),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(lista[0]["nombre"], "Ana María Pérez");
+    assert_eq!(lista[0]["documento"], "52123456");
+    assert_eq!(lista[0]["telefono"], "573109998877");
+    assert!(lista[0]["correo"].is_null());
+
+    // Sin ningún medio de contacto no se guarda.
+    let (s, _) = ph
+        .pedir(
+            Method::PATCH,
+            &ruta,
+            Some(json!({ "nombre": "Ana", "documento": "52123456" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Ya rechazado, no se corrige.
+    ok(
+        &ph,
+        Method::POST,
+        &format!("{ruta}/rechazar"),
+        Some(json!({})),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let (s, _) = ph
+        .pedir(
+            Method::PATCH,
+            &ruta,
+            Some(json!({ "nombre": "Ana", "documento": "52123456", "telefono": "3109998877" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
 /// Petición del enlace de recibido del correo: el token en `X-Recibo` es la credencial.
 async fn recibo(ph: &Ph, metodo: Method, token: &str) -> (StatusCode, Value) {
     let req = Request::builder()
@@ -1616,17 +1912,157 @@ async fn rechazar_libera_el_inmueble_y_la_hoja_de_codigos_sale_en_pdf(pool: PgPo
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
-async fn una_asamblea_presencial_no_tiene_pagina_de_registro_y_el_modulo_se_exige(pool: PgPool) {
-    let (ph, _, _) = ph_con_bienes(pool, 3, "0.3333").await;
-    let presencial = en_registro_con(&ph, json!({}), &[]).await;
-    let (s, _) = publica(
+async fn en_una_presencial_el_registro_adelantado_no_cuenta_hasta_que_la_mesa_aprueba_en_la_sala(
+    pool: PgPool,
+) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    sqlx::query("UPDATE personas SET documento = '9000' || right(nombre, 1) || '000'")
+        .execute(&ph.api.duenio)
+        .await
+        .expect("documentos");
+    let r = en_registro_con(&ph, json!({}), &[]).await;
+    let codigo = codigo_de_bien(&ph, &r, &bienes[0]).await;
+
+    // La página pública sirve también a las presenciales.
+    let (s, ficha) = publica(
         &ph,
         Method::GET,
-        &format!("/asambleas/{presencial}/registro-publico"),
+        &format!("/asambleas/{r}/registro-publico"),
         None,
     )
     .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(s, StatusCode::OK, "{ficha}");
+    assert_eq!(ficha["modalidad"], "presencial");
+    assert_eq!(ficha["acepta_registro"], true);
+
+    let (s, a) = publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{r}/autorregistro"),
+        Some(solicitud_registro("B-0000", &codigo, "90000000")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    let quorum = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/quorum"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        quorum["unidades_presentes"], 0,
+        "pendiente no cuenta: {quorum}"
+    );
+
+    // La búsqueda del padrón de la mesa muestra el registro adelantado de ese bien.
+    let busqueda = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/mesa?texto=B-0000"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        busqueda[0]["autorregistro_pendiente_nombre"], "Ana Pérez",
+        "{busqueda}"
+    );
+    assert!(busqueda[0]["autorregistro_pendiente_id"].is_string());
+
+    // La mesa aprueba con la persona presente: queda en la sala y cuenta de una vez.
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let reg = ok(
+        &ph,
+        Method::POST,
+        &format!(
+            "/asambleas/{r}/autorregistros/{}/aprobar",
+            lista[0]["id"].as_str().expect("id")
+        ),
+        Some(json!({})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reg["asistente"]["presente"], true, "{reg}");
+    let quorum = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/quorum"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(quorum["unidades_presentes"], 1, "{quorum}");
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn una_virtual_no_admite_aprobar_en_la_sala_y_el_modulo_se_exige(pool: PgPool) {
+    let (ph, bienes, _) = ph_con_bienes(pool, 3, "0.3333").await;
+    let fecha = (chrono::Utc::now() + chrono::Duration::days(20)).to_rfc3339();
+    let virtual_ = id(&ok(
+        &ph,
+        Method::POST,
+        "/asambleas",
+        Some(json!({
+            "titulo": "Asamblea virtual", "tipo": "ordinaria", "modalidad": "virtual",
+            "fecha_programada": fecha, "enlace_video": "https://meet.example/abc",
+            "configuracion": {}
+        })),
+        StatusCode::CREATED,
+    )
+    .await);
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/convocatoria"),
+        Some(json!({ "whatsapp": false })),
+        StatusCode::OK,
+    )
+    .await;
+    let codigo = codigo_de_bien(&ph, &virtual_, &bienes[0]).await;
+    publica(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/autorregistro"),
+        Some(solicitud_registro("B-0000", &codigo, "999999")),
+    )
+    .await;
+    ok(
+        &ph,
+        Method::POST,
+        &format!("/asambleas/{virtual_}/transiciones"),
+        Some(json!({ "accion": "abrir_registro" })),
+        StatusCode::OK,
+    )
+    .await;
+    let lista = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{virtual_}/autorregistros"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let (s, _) = ph
+        .pedir(
+            Method::POST,
+            &format!(
+                "/asambleas/{virtual_}/autorregistros/{}/aprobar",
+                lista[0]["id"].as_str().expect("id")
+            ),
+            Some(json!({ "en_sala": true })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
     let (s, _) = ph
         .pedir(
             Method::GET,

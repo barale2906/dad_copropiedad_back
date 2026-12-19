@@ -444,6 +444,11 @@ pub struct CoincidenciaRespuesta {
     pub otros_bienes: Vec<Uuid>,
     /// Asistente que ya representa el bien.
     pub asistente_actual: Option<Uuid>,
+    /// Autorregistro pendiente del bien: la mesa lo aprueba con
+    /// `POST …/autorregistros/{id}/aprobar` sin salir de la búsqueda.
+    pub autorregistro_pendiente_id: Option<Uuid>,
+    /// Nombre que escribió quien adelantó el registro (dato personal; solo para la mesa).
+    pub autorregistro_pendiente_nombre: Option<String>,
 }
 
 impl From<CoincidenciaMesa> for CoincidenciaRespuesta {
@@ -462,6 +467,8 @@ impl From<CoincidenciaMesa> for CoincidenciaRespuesta {
                 .map(domain::BienPrivadoId::as_uuid)
                 .collect(),
             asistente_actual: c.asistente_actual.map(domain::AsistenteId::as_uuid),
+            autorregistro_pendiente_id: c.autorregistro_pendiente.as_ref().map(|a| a.id.as_uuid()),
+            autorregistro_pendiente_nombre: c.autorregistro_pendiente.map(|a| a.nombre),
         }
     }
 }
@@ -474,6 +481,8 @@ pub struct PoderRespuesta {
     pub poderdante_persona_id: Option<Uuid>,
     pub apoderado_persona_id: Uuid,
     pub soporte_archivo_id: Option<Uuid>,
+    /// `true` si el soporte se entregó en físico o por WhatsApp y no está adjunto.
+    pub soporte_aparte: bool,
     /// `pendiente`, `verificado`, `rechazado` o `revocado`.
     #[schema(value_type = crate::esquemas::EstadoPoder)]
     pub estado: EstadoPoder,
@@ -490,6 +499,7 @@ impl From<Poder> for PoderRespuesta {
             poderdante_persona_id: p.poderdante.map(domain::PersonaId::as_uuid),
             apoderado_persona_id: p.apoderado.as_uuid(),
             soporte_archivo_id: p.soporte_archivo_id.map(domain::ArchivoId::as_uuid),
+            soporte_aparte: p.soporte_aparte,
             estado: p.estado,
             motivo: p.motivo,
             registrado_en: p.registrado_en,
@@ -656,4 +666,13 @@ pub fn exigir(cond: bool, mensaje: &str) -> ApiResult<()> {
     } else {
         Err(ApiError::PeticionInvalida(mensaje.into()))
     }
+}
+
+/// Orden deseado: los ids de lo que se puede mover, en la secuencia nueva.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = NuevoOrdenAsamblea)]
+pub struct OrdenPeticion {
+    /// Ids de los elementos movibles (puntos `pendiente` o preguntas en `borrador`), en el orden
+    /// nuevo. Debe traer cada uno exactamente una vez: lo que ya se trató conserva su lugar.
+    pub ids: Vec<Uuid>,
 }

@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use super::dto::{
     ConfiguracionAsambleaDto, ConstanciaRespuesta, DetalleReunionRespuesta, DocumentoDto,
-    PuntoRespuesta, QuorumRespuesta, ReunionRespuesta, TableroRespuesta,
+    OrdenPeticion, PuntoRespuesta, QuorumRespuesta, ReunionRespuesta, TableroRespuesta,
 };
 use crate::{
     en_vivo::tablero_json,
@@ -49,6 +49,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(listar, crear))
         .routes(routes!(ver, editar))
         .routes(routes!(crear_punto))
+        .routes(routes!(reordenar_puntos))
         .routes(routes!(editar_punto, eliminar_punto))
         .routes(routes!(estado_punto))
         .routes(routes!(agregar_documento))
@@ -56,6 +57,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
         .routes(routes!(convocar))
         .routes(routes!(reenviar_convocatoria))
         .routes(routes!(constancias))
+        .routes(routes!(proponer_segunda))
         .routes(routes!(segunda_convocatoria))
         .routes(routes!(transicionar))
         .routes(routes!(quorum, foto_quorum))
@@ -293,6 +295,40 @@ pub async fn crear_punto(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(punto.into())))
+}
+
+/// Reordena los puntos pendientes del orden del día (arrastrar y soltar), en borrador, ya
+/// convocada o durante la reunión. Devuelve el orden del día completo.
+#[utoipa::path(
+    put,
+    path = "/asambleas/{reunion_id}/puntos/orden",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
+    request_body = OrdenPeticion,
+    responses(
+        (status = OK, description = "Orden del día en su nuevo orden", body = Vec<PuntoRespuesta>),
+        (status = CONFLICT, description = "La reunión ya terminó (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "`ids` no es exactamente el conjunto de puntos pendientes (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn reordenar_puntos(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<OrdenPeticion>,
+) -> ApiResult<Json<Vec<PuntoRespuesta>>> {
+    let orden: Vec<PuntoOrdenId> = p.ids.into_iter().map(PuntoOrdenId::from_uuid).collect();
+    let puntos = uc::reordenar_puntos(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+        &orden,
+    )
+    .await?;
+    Ok(Json(puntos.into_iter().map(Into::into).collect()))
 }
 
 /// Edita un punto (en borrador).
@@ -610,18 +646,85 @@ pub async fn constancias(
     Ok(Json(v.into_iter().map(Into::into).collect()))
 }
 
-/// Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda para el
-/// tercer día hábil siguiente a las 8:00 p. m. (art. 41).
+/// Cuándo y dónde se reúne la segunda convocatoria.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DatosSegundaConvocatoria)]
+pub struct DatosSegundaDto {
+    /// Fecha y hora de la reunión.
+    pub fecha_programada: DateTime<Utc>,
+    pub lugar: Option<String>,
+    /// Enlace de la videollamada.
+    pub enlace_video: Option<String>,
+}
+
+/// Lo que la ley propone para la segunda reunión, para revisarlo antes de enviarla.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PropuestaSegundaRespuesta {
+    /// Propuesta: el tercer día hábil siguiente a la primera, a las 8:00 p. m. (art. 41), con el
+    /// lugar y el enlace de la primera.
+    pub propuesta: DatosSegundaDto,
+}
+
+/// Revisa lo que se propone para la segunda reunión (fecha, hora y lugar) sin crear nada.
+#[utoipa::path(
+    get,
+    path = "/asambleas/{reunion_id}/segunda-convocatoria",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión de primera convocatoria")),
+    responses(
+        (status = OK, description = "Propuesta", body = PropuestaSegundaRespuesta),
+        (status = CONFLICT, description = "Tiene quórum o no está en registro (`conflicto`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn proponer_segunda(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<PropuestaSegundaRespuesta>> {
+    let d = uc::proponer_segunda(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+    )
+    .await?;
+    Ok(Json(PropuestaSegundaRespuesta {
+        propuesta: DatosSegundaDto {
+            fecha_programada: d.fecha_programada,
+            lugar: d.lugar,
+            enlace_video: d.enlace_video,
+        },
+    }))
+}
+
+/// Envío de la segunda convocatoria: canales y, si la administración los cambió, los datos.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct SegundaPeticion {
+    /// Plantilla `convocatoria_asamblea` (por defecto, sí).
+    pub whatsapp: Option<bool>,
+    /// Correo (por defecto, sí).
+    pub correo: Option<bool>,
+    /// Fecha, hora y lugar revisados. Sin ellos se usa la propuesta (`GET` de esta misma ruta).
+    pub datos: Option<DatosSegundaDto>,
+}
+
+/// Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda, con el mismo
+/// orden del día y las mismas preguntas, y envía la convocatoria. Con `datos` usa la fecha, hora y
+/// lugar que revisó la administración; sin ellos, el tercer día hábil siguiente a las 8:00 p. m.
+/// (art. 41).
 #[utoipa::path(
     post,
     path = "/asambleas/{reunion_id}/segunda-convocatoria",
     tag = ETIQUETA_ASAMBLEAS,
     security(("bearer" = [])),
     params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión de primera convocatoria")),
-    request_body = ConvocarPeticion,
+    request_body = SegundaPeticion,
     responses(
         (status = CREATED, description = "Segunda reunión convocada", body = ConvocatoriaRespuesta),
         (status = CONFLICT, description = "Tiene quórum o no está en registro (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "La fecha ya pasó o es anterior a la primera reunión (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
@@ -629,15 +732,24 @@ pub async fn segunda_convocatoria(
     State(state): State<AppState>,
     en: EnCopropiedad,
     Path(ruta): Path<(Uuid, Uuid)>,
-    Json(p): Json<ConvocarPeticion>,
+    Json(p): Json<SegundaPeticion>,
 ) -> ApiResult<(StatusCode, Json<ConvocatoriaRespuesta>)> {
     let id = ruta.1;
+    let opciones = ConvocarPeticion {
+        whatsapp: p.whatsapp,
+        correo: p.correo,
+    };
     let r = uc::convocar_segunda(
         &state.unidad,
         &RelojSistema,
         &en.ctx,
         ReunionId::from_uuid(id),
-        p.opciones(state.url_web.as_deref()),
+        p.datos.map(|d| uc::DatosSegunda {
+            fecha_programada: d.fecha_programada,
+            lugar: d.lugar,
+            enlace_video: d.enlace_video,
+        }),
+        opciones.opciones(state.url_web.as_deref()),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(r.into())))

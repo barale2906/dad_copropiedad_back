@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE preguntas p SET orden = n.orden\n             FROM UNNEST($2::uuid[], $3::smallint[]) AS n(id, orden)\n             WHERE p.id = n.id AND p.reunion_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b34e262e7c648827f0f212f0beb90d9f8ee0bea87f58668ed10d2d0e79ebff9b"
+}

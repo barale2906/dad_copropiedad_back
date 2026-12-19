@@ -29575,6 +29575,117 @@
         ]
       }
     },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos/orden": {
+      "put": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Reordena los puntos pendientes del orden del día (arrastrar y soltar), en borrador, ya\nconvocada o durante la reunión. Devuelve el orden del día completo.",
+        "operationId": "asambleas_reordenar_puntos",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NuevoOrdenAsamblea"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Orden del día en su nuevo orden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PuntoRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La reunión ya terminó (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ids` no es exactamente el conjunto de puntos pendientes (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos/{punto_id}": {
       "put": {
         "tags": [
@@ -30337,11 +30448,97 @@
       }
     },
     "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/segunda-convocatoria": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Revisa lo que se propone para la segunda reunión (fecha, hora y lugar) sin crear nada.",
+        "operationId": "asambleas_proponer_segunda",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión de primera convocatoria",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Propuesta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropuestaSegundaRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tiene quórum o no está en registro (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "asambleas"
         ],
-        "summary": "Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda para el\ntercer día hábil siguiente a las 8:00 p. m. (art. 41).",
+        "summary": "Sin quórum en primera convocatoria: cancela la reunión y convoca la de segunda, con el mismo\norden del día y las mismas preguntas, y envía la convocatoria. Con `datos` usa la fecha, hora y\nlugar que revisó la administración; sin ellos, el tercer día hábil siguiente a las 8:00 p. m.\n(art. 41).",
         "operationId": "asambleas_segunda_convocatoria",
         "parameters": [
           {
@@ -30369,7 +30566,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConvocarPeticion"
+                "$ref": "#/components/schemas/SegundaPeticion"
               }
             }
           },
@@ -30418,6 +30615,16 @@
           },
           "409": {
             "description": "Tiene quórum o no está en registro (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La fecha ya pasó o es anterior a la primera reunión (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -32213,6 +32420,117 @@
           },
           "422": {
             "description": "Definición incoherente (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/preguntas/orden": {
+      "put": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Reordena las preguntas que aún no se abren (arrastrar y soltar), antes o durante la reunión.\nDevuelve todas las preguntas en su orden.",
+        "operationId": "asambleas_reordenar_preguntas",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NuevoOrdenAsamblea"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preguntas en su nuevo orden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PreguntaRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "La reunión ya terminó (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ids` no es exactamente el conjunto de preguntas en borrador (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34225,7 +34543,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "La asamblea de la página pública de registro (la de remotas y mixtas).",
+        "summary": "La asamblea de la página pública de registro (toda asamblea con registro; no la consulta por escrito).",
         "operationId": "asambleas_ver_registro_publico",
         "parameters": [
           {
@@ -34514,6 +34832,117 @@
           },
           "404": {
             "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistros/{autorregistro_id}": {
+      "patch": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Corrige los datos de un registro adelantado que sigue pendiente (un documento o un celular\nmal escritos) para poder aprobarlo. Reemplaza los cuatro datos; con el documento corregido, la\naprobación lo compara de nuevo con el representante del padrón.",
+        "operationId": "asambleas_corregir_autorregistro",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "autorregistro_id",
+            "in": "path",
+            "description": "Autorregistro",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorreccionAutorregistroPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Corregido"
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya estaba aprobado o rechazado (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nombre, documento o contacto inválidos (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -61925,6 +62354,14 @@
             "format": "uuid",
             "description": "Foto o PDF del poder subido con `POST /archivos`; obligatorio si el documento escrito no\nes el del representante y la asamblea exige el soporte."
           },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el poder se entregó en físico o por WhatsApp: cumple la exigencia de soporte sin\narchivo y queda pendiente de verificar. Con archivo se ignora."
+          },
+          "en_sala": {
+            "type": "boolean",
+            "description": "`true` si la persona está en la sala: se registra presente y cuenta para el quórum al\naprobar (exige el registro abierto). En una presencial se asume siempre; en una mixta la\nmesa lo elige; en una virtual se rechaza (`validacion`)."
+          },
           "autorizar_tardio": {
             "type": "boolean",
             "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
@@ -65790,6 +66227,21 @@
             ],
             "format": "uuid",
             "description": "Asistente que ya representa el bien."
+          },
+          "autorregistro_pendiente_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Autorregistro pendiente del bien: la mesa lo aprueba con\n`POST …/autorregistros/{id}/aprobar` sin salir de la búsqueda."
+          },
+          "autorregistro_pendiente_nombre": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre que escribió quien adelantó el registro (dato personal; solo para la mesa)."
           }
         }
       },
@@ -67488,6 +67940,39 @@
           },
           "nombre": {
             "type": "string"
+          }
+        }
+      },
+      "CorreccionAutorregistroPeticion": {
+        "type": "object",
+        "description": "Datos corregidos de un autorregistro pendiente.",
+        "required": [
+          "nombre",
+          "documento"
+        ],
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "description": "Nombre completo (dato personal).",
+            "example": "María Pérez"
+          },
+          "documento": {
+            "type": "string",
+            "description": "Documento de identidad (dato personal).",
+            "example": "52123456"
+          },
+          "telefono": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Celular; con el correo, al menos uno de los dos."
+          },
+          "correo": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -69225,6 +69710,33 @@
             ],
             "format": "uuid",
             "description": "Quien paga (tenedor); vacío = el propietario representante."
+          }
+        }
+      },
+      "DatosSegundaConvocatoria": {
+        "type": "object",
+        "description": "Cuándo y dónde se reúne la segunda convocatoria.",
+        "required": [
+          "fecha_programada"
+        ],
+        "properties": {
+          "fecha_programada": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Fecha y hora de la reunión."
+          },
+          "lugar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enlace_video": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Enlace de la videollamada."
           }
         }
       },
@@ -79856,6 +80368,23 @@
         ],
         "description": "Producto o servicio nuevo."
       },
+      "NuevoOrdenAsamblea": {
+        "type": "object",
+        "description": "Orden deseado: los ids de lo que se puede mover, en la secuencia nueva.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ids de los elementos movibles (puntos `pendiente` o preguntas en `borrador`), en el orden\nnuevo. Debe traer cada uno exactamente una vez: lo que ya se trató conserva su lugar."
+          }
+        }
+      },
       "NuevoParametroLaboralPeticion": {
         "type": "object",
         "description": "Versión nueva de un parámetro laboral.",
@@ -85761,6 +86290,10 @@
             ],
             "format": "uuid",
             "description": "Foto o PDF del poder subido con `POST /archivos` (puede quedar pendiente)."
+          },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el soporte se entregó en físico o por WhatsApp: cumple la exigencia de soporte\nsin adjuntar el archivo y el poder queda pendiente de verificar. Con archivo se ignora."
           }
         }
       },
@@ -85771,6 +86304,7 @@
           "id",
           "bien_privado_id",
           "apoderado_persona_id",
+          "soporte_aparte",
           "estado",
           "registrado_en"
         ],
@@ -85800,6 +86334,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "soporte_aparte": {
+            "type": "boolean",
+            "description": "`true` si el soporte se entregó en físico o por WhatsApp y no está adjunto."
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoPoder",
@@ -86898,6 +87436,19 @@
           },
           "datos": {
             "type": "object"
+          }
+        }
+      },
+      "PropuestaSegundaRespuesta": {
+        "type": "object",
+        "description": "Lo que la ley propone para la segunda reunión, para revisarlo antes de enviarla.",
+        "required": [
+          "propuesta"
+        ],
+        "properties": {
+          "propuesta": {
+            "$ref": "#/components/schemas/DatosSegundaConvocatoria",
+            "description": "Propuesta: el tercer día hábil siguiente a la primera, a las 8:00 p. m. (art. 41), con el\nlugar y el enlace de la primera."
           }
         }
       },
@@ -90168,14 +90719,14 @@
         "type": "object",
         "description": "Paquete de rótulos.",
         "required": [
-          "prefijo",
           "desde",
           "cantidad"
         ],
         "properties": {
           "prefijo": {
             "type": "string",
-            "example": "R-"
+            "description": "Letras o guion que anteceden al número. Opcional: sin él los rótulos son solo números\n(`0001`), lo más rápido de leer con pistola o digitar en la mesa.",
+            "example": ""
           },
           "desde": {
             "type": "integer",
@@ -90539,6 +91090,37 @@
             },
             "description": "Estratos de 1 a 6.",
             "default": []
+          }
+        }
+      },
+      "SegundaPeticion": {
+        "type": "object",
+        "description": "Envío de la segunda convocatoria: canales y, si la administración los cambió, los datos.",
+        "properties": {
+          "whatsapp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Plantilla `convocatoria_asamblea` (por defecto, sí)."
+          },
+          "correo": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Correo (por defecto, sí)."
+          },
+          "datos": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatosSegundaConvocatoria",
+                "description": "Fecha, hora y lugar revisados. Sin ellos se usa la propuesta (`GET` de esta misma ruta)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

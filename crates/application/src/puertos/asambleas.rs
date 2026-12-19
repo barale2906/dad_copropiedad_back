@@ -168,6 +168,16 @@ pub struct CoincidenciaMesa {
     pub otros_bienes: Vec<BienPrivadoId>,
     /// Asistente que ya representa el bien, si lo hay.
     pub asistente_actual: Option<AsistenteId>,
+    /// Registro adelantado del bien que espera a la mesa (para aprobarlo sin salir de la búsqueda).
+    pub autorregistro_pendiente: Option<AutorregistroPendiente>,
+}
+
+/// Autorregistro pendiente de un bien, tal como lo muestra la búsqueda de la mesa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorregistroPendiente {
+    pub id: AutorregistroId,
+    /// Nombre que escribió la persona (dato personal: solo para la mesa).
+    pub nombre: String,
 }
 
 /// Bien que representa un asistente.
@@ -197,6 +207,9 @@ pub struct Asistente {
     pub confirmacion_outbox_id: Option<i64>,
     pub registrado_por: Option<CuentaId>,
     pub creado_en: DateTime<Utc>,
+    /// Última vez que se registró o se le sumó un bien (ordena el listado de la mesa: el más
+    /// reciente primero).
+    pub ultima_actividad_en: DateTime<Utc>,
     /// Cuándo se registró con el registro ya cerrado (asistente tardío); `None` = no lo es.
     pub tardio_en: Option<DateTime<Utc>>,
     /// Cuenta con `asambleas.conducir` que aprobó el registro tardío.
@@ -230,6 +243,9 @@ pub struct Poder {
     pub poderdante: Option<PersonaId>,
     pub apoderado: PersonaId,
     pub soporte_archivo_id: Option<ArchivoId>,
+    /// El soporte se entregó en físico o por WhatsApp y no está adjunto (excluyente con
+    /// `soporte_archivo_id`): la mesa lo verifica aparte.
+    pub soporte_aparte: bool,
     pub estado: EstadoPoder,
     pub motivo: Option<String>,
     pub registrado_por: Option<CuentaId>,
@@ -477,6 +493,14 @@ pub trait RepositorioAsambleas: Send {
     /// Elimina un punto del orden del día; `false` si no existía.
     fn eliminar_punto(&mut self, id: PuntoOrdenId) -> impl Future<Output = AppResult<bool>> + Send;
 
+    /// Cambia la posición de varios puntos a la vez (ya validada: ningún punto queda en la
+    /// posición de otro que no se mueva).
+    fn reordenar_puntos(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PuntoOrdenId, u16)],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
     /// Documentos adjuntos a la reunión (convocatoria, informes, soportes).
     fn documentos(
         &mut self,
@@ -617,6 +641,16 @@ pub trait RepositorioAsambleas: Send {
         ahora: DateTime<Utc>,
         asistente: Option<AsistenteId>,
         motivo: Option<&str>,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Reemplaza los datos personales de un autorregistro pendiente (ya validados).
+    fn corregir_autorregistro(
+        &mut self,
+        id: AutorregistroId,
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Anota que ya se avisó por correo que el registro quedó aprobado.
@@ -821,6 +855,14 @@ pub trait RepositorioAsambleas: Send {
         &mut self,
         id: PreguntaId,
     ) -> impl Future<Output = AppResult<Option<PreguntaGuardada>>> + Send;
+
+    /// Cambia la posición de varias preguntas a la vez (ya validada: ninguna queda en la
+    /// posición de otra que no se mueva).
+    fn reordenar_preguntas(
+        &mut self,
+        reunion: ReunionId,
+        posiciones: &[(PreguntaId, u16)],
+    ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Preguntas de la reunión con sus opciones, en orden.
     fn preguntas(

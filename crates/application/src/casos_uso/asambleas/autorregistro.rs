@@ -1,4 +1,5 @@
-//! Código de registro y autorregistro de asistentes en asambleas remotas y mixtas (ADR 0010).
+//! Código de registro y autorregistro de asistentes (ADR 0010): en toda asamblea con registro
+//! —presencial, virtual o mixta—, para adelantar el registro y que la mesa solo valide.
 //!
 //! Al convocar se genera un **código de 4 dígitos por bien** (válido solo en esa asamblea). Quien
 //! no pasa por la mesa abre la página pública de registro, escribe el inmueble, el código y sus
@@ -6,6 +7,10 @@
 //! y lo aprueba (entonces nace el asistente y, con la asamblea abierta, se le envía la
 //! confirmación de WhatsApp) o lo rechaza. Nada sale por ningún canal antes de que la mesa
 //! valide **y** la asamblea esté abierta.
+//!
+//! **Quórum:** un autorregistro nunca cuenta mientras está pendiente ni por estar aprobado: la
+//! persona cuenta desde que la mesa la registra presente (`en_sala`: siempre en una presencial,
+//! a elección en una mixta) o, si es remota, desde que entra con su papeleta.
 //!
 //! Tres fallos seguidos con el código de un bien lo bloquean 15 minutos (los fallos se guardan
 //! aunque la petición responda error).
@@ -45,6 +50,8 @@ pub(crate) const ACCION_APROBAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.autorregistro.aprobar");
 pub(crate) const ACCION_RECHAZAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.autorregistro.rechazar");
+pub(crate) const ACCION_CORREGIR: AccionAuditoria =
+    AccionAuditoria::new("asambleas.autorregistro.corregir");
 pub(crate) const ACCION_CODIGOS: AccionAuditoria =
     AccionAuditoria::new("asambleas.codigos_registro.generar");
 
@@ -58,14 +65,16 @@ pub fn enlace_registro(url_web: &str, tenant: TenantId, reunion: ReunionId) -> S
     )
 }
 
-/// ¿La asamblea es de las que se registran sin pasar por la mesa?
-fn es_remota(r: &Reunion) -> bool {
-    matches!(r.modalidad, Modalidad::Virtual | Modalidad::Mixta)
+/// ¿La asamblea admite que la gente adelante su registro con el código de su inmueble? Todas
+/// menos la consulta por escrito (no tiene registro). En una presencial adelantar el registro no
+/// cuenta para el quórum: la mesa lo aprueba con la persona en la sala.
+fn admite_autorregistro(r: &Reunion) -> bool {
+    r.modalidad != Modalidad::Escrita
 }
 
 /// Estados en los que se puede enviar el autorregistro (desde la convocatoria hasta el cierre).
 fn acepta_autorregistro(r: &Reunion) -> bool {
-    es_remota(r) && (r.estado == EstadoReunion::Convocada || r.estado.admite_registro())
+    admite_autorregistro(r) && (r.estado == EstadoReunion::Convocada || r.estado.admite_registro())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -278,8 +287,8 @@ where
 {
     let mut tx = abrir(unidad, reloj, ctx).await?;
     let r = reunion_de(&mut tx, reunion).await?;
-    // Una reunión que no es remota o sigue en borrador no se anuncia públicamente.
-    if !es_remota(&r) || r.estado == EstadoReunion::Borrador {
+    // Una consulta por escrito o una reunión en borrador no se anuncia públicamente.
+    if !admite_autorregistro(&r) || r.estado == EstadoReunion::Borrador {
         return Err(AppError::NoEncontrado("reunión"));
     }
     let ficha = tx
@@ -306,6 +315,46 @@ pub struct SolicitudAutorregistro {
     /// Celular. Con el correo, al menos uno de los dos.
     pub telefono: Option<String>,
     pub correo: Option<String>,
+}
+
+/// Nombre, documento y contacto ya validados y normalizados de quien se registra.
+struct DatosPersonales {
+    nombre: String,
+    documento: String,
+    telefono: Option<String>,
+    correo: Option<String>,
+}
+
+impl DatosPersonales {
+    /// Los mismos datos y reglas al registrarse que al corregirlos en la mesa.
+    fn validar(
+        nombre: &str,
+        documento: &str,
+        telefono: Option<&str>,
+        correo: Option<&str>,
+    ) -> AppResult<Self> {
+        let nombre = texto("nombre", nombre, 120)?;
+        let documento = Documento::new(documento)?.as_str().to_owned();
+        let telefono = match telefono.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => Some(normalizar_telefono(t)?.as_str().to_owned()),
+            None => None,
+        };
+        let correo = match texto_opcional("correo", correo, 254)? {
+            Some(c) => Some(DireccionCorreo::new(&c)?.as_str().to_owned()),
+            None => None,
+        };
+        if telefono.is_none() && correo.is_none() {
+            return Err(AppError::Validacion(
+                "escriba un celular o un correo para contactarlo".into(),
+            ));
+        }
+        Ok(Self {
+            nombre,
+            documento,
+            telefono,
+            correo,
+        })
+    }
 }
 
 /// Verificación del código de un bien. Si falla, quien llama debe **confirmar la transacción**
@@ -370,7 +419,7 @@ async fn verificar_codigo<T: TxAsambleas>(
 /// - [`AppError::Validacion`] si el inmueble o el código no son válidos (mismo mensaje para
 ///   ambos), o faltan datos (nombre, documento, celular o correo).
 /// - [`AppError::DemasiadosIntentos`] con el bien bloqueado por tres fallos seguidos.
-/// - [`AppError::Conflicto`] si la asamblea no es remota o mixta, ya cerró, o el inmueble ya
+/// - [`AppError::Conflicto`] si la asamblea es una consulta por escrito, ya cerró, o el inmueble ya
 ///   tiene un registro.
 pub async fn autorregistrar<U>(
     unidad: &U,
@@ -382,26 +431,17 @@ where
     U: UnidadDeTrabajo,
     U::Transaccion: TxAsambleas,
 {
-    let nombre = texto("nombre", &s.nombre, 120)?;
-    let documento = Documento::new(&s.documento)?.as_str().to_owned();
-    let telefono = match s
-        .telefono
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => Some(normalizar_telefono(t)?.as_str().to_owned()),
-        None => None,
-    };
-    let correo = match texto_opcional("correo", s.correo.as_deref(), 254)? {
-        Some(c) => Some(DireccionCorreo::new(&c)?.as_str().to_owned()),
-        None => None,
-    };
-    if telefono.is_none() && correo.is_none() {
-        return Err(AppError::Validacion(
-            "escriba un celular o un correo para contactarlo".into(),
-        ));
-    }
+    let DatosPersonales {
+        nombre,
+        documento,
+        telefono,
+        correo,
+    } = DatosPersonales::validar(
+        &s.nombre,
+        &s.documento,
+        s.telefono.as_deref(),
+        s.correo.as_deref(),
+    )?;
     let ahora = reloj.ahora();
     let mut tx = abrir(unidad, reloj, ctx).await?;
     let r = reunion_de(&mut tx, s.reunion_id).await?;
@@ -494,7 +534,7 @@ where
     let ahora = reloj.ahora();
     let mut tx = abrir(unidad, reloj, ctx).await?;
     let r = reunion_de(&mut tx, reunion).await?;
-    if !es_remota(&r) {
+    if !admite_autorregistro(&r) {
         return Err(AppError::NoEncontrado("reunión"));
     }
     let bien = match verificar_codigo(&mut tx, r.id, codigo_bien, codigo, ahora).await? {
@@ -594,6 +634,13 @@ where
 pub struct AprobacionAutorregistro {
     /// Foto o PDF del poder, cuando la persona entra como apoderado.
     pub soporte: Option<ArchivoId>,
+    /// El poder se entregó en físico o por WhatsApp: cumple la exigencia de soporte sin archivo
+    /// y queda pendiente de verificar. Con `soporte` se ignora.
+    pub soporte_aparte: bool,
+    /// La persona está en la sala: se registra presente y cuenta para el quórum en este momento
+    /// (no hay papeleta por entrar). En una presencial se asume siempre; en una mixta la mesa lo
+    /// elige (quien se conecta sigue entrando con su papeleta); una virtual no tiene sala.
+    pub en_sala: bool,
     /// Con el registro cerrado, lo abre un momento para esta persona (asistente tardío); exige
     /// `asambleas.conducir`.
     pub autorizar_tardio: bool,
@@ -604,12 +651,19 @@ pub struct AprobacionAutorregistro {
 /// con la asamblea abierta, le envía la confirmación de WhatsApp y el aviso por correo. Con la
 /// asamblea todavía convocada no sale nada: se envía al abrir el registro.
 ///
+/// Un autorregistro pendiente o aprobado sin entrar nunca cuenta para el quórum: la persona
+/// cuenta desde que la mesa la registra presente (`en_sala`, siempre en una presencial) o desde
+/// que entra con su papeleta (remota). Con `en_sala` el registro debe estar abierto y no sale el
+/// aviso de «entre a votar».
+///
 /// # Errors
 ///
 /// - [`AppError::SinPermiso`] sin `asambleas.registrar`; [`AppError::NoEncontrado`].
 /// - [`AppError::Dominio`] si ya estaba resuelto.
-/// - [`AppError::Conflicto`] si el bien ya lo representa otro asistente o el apoderado supera
-///   los límites; [`AppError::Validacion`] si falta el soporte obligatorio del poder.
+/// - [`AppError::Conflicto`] si el bien ya lo representa otro asistente, el apoderado supera
+///   los límites o la persona está en la sala y el registro no está abierto;
+///   [`AppError::Validacion`] si falta el soporte obligatorio del poder o se pide `en_sala` en
+///   una asamblea virtual.
 pub async fn aprobar_autorregistro<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -629,6 +683,23 @@ where
     let r = reunion_bloqueada(&mut tx, reunion).await?;
     let a = autorregistro_de(&mut tx, reunion, id).await?;
     let estado = a.estado.transicionar(EstadoAutorregistro::Aprobado)?;
+    let abierta = r.estado.admite_registro();
+    let en_sala = match r.modalidad {
+        Modalidad::Presencial => true,
+        Modalidad::Mixta => aprobacion.en_sala,
+        _ if aprobacion.en_sala => {
+            return Err(AppError::Validacion(
+                "una asamblea virtual no tiene sala: la persona entra con su papeleta".into(),
+            ));
+        }
+        _ => false,
+    };
+    if en_sala && !abierta {
+        return Err(AppError::Conflicto(
+            "abra el registro para aprobar a quien está en la sala: cuenta para el quórum al aprobarlo"
+                .into(),
+        ));
+    }
     let representante = tx
         .padron(reunion)
         .await?
@@ -658,10 +729,10 @@ where
             vec![PoderRecibido {
                 bien_privado_id: a.bien_privado_id,
                 soporte_archivo_id: aprobacion.soporte,
+                soporte_aparte: aprobacion.soporte_aparte,
             }],
         ),
     };
-    let abierta = r.estado.admite_registro();
     let resultado = registrar_en(
         &mut tx,
         reloj,
@@ -675,7 +746,11 @@ where
             rotulo: None,
             // Nada sale antes de abrir el registro: al abrirlo se envía lo pendiente.
             enviar_confirmacion: abierta,
-            metodo: domain::MetodoRegistro::Prerregistro,
+            metodo: if en_sala {
+                domain::MetodoRegistro::Mesa
+            } else {
+                domain::MetodoRegistro::Prerregistro
+            },
             autorizar_tardio: aprobacion.autorizar_tardio,
         },
     )
@@ -689,20 +764,90 @@ where
         None,
     )
     .await?;
-    if abierta {
+    if en_sala {
+        // Ya está en la sala: no hay página donde «entrar» y nunca se le envía ese aviso.
+        tx.marcar_autorregistro_notificado(id, ahora).await?;
+    } else if abierta {
         avisar_aprobacion(&mut tx, ctx, &r, &a, url_web, ahora).await?;
     }
     tx.registrar(
         EventoAuditoria::ok(ACCION_APROBAR, "autorregistro", id.as_uuid()).con_detalle(
             DetalleAuditoria::vacio()
                 .con("como_propietario", es_propietario)?
-                .con("asamblea_abierta", abierta)?,
+                .con("asamblea_abierta", abierta)?
+                .con("en_sala", en_sala)?,
         ),
     )
     .await?;
     tx.avisar_en_vivo(reunion).await?;
     tx.confirmar().await?;
     Ok(resultado)
+}
+
+/// Datos que la mesa corrige de un autorregistro pendiente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorreccionAutorregistro {
+    pub nombre: String,
+    pub documento: String,
+    /// Celular. Con el correo, al menos uno de los dos.
+    pub telefono: Option<String>,
+    pub correo: Option<String>,
+}
+
+/// Corrige desde la mesa los datos de un autorregistro **pendiente** (nombre, documento, celular
+/// o correo mal escritos) antes de aprobarlo. Con el documento corregido, la aprobación vuelve a
+/// compararlo con el representante del padrón. Un autorregistro ya resuelto no se edita: el
+/// asistente que nació de él es un registro de la mesa.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.registrar`; [`AppError::NoEncontrado`];
+/// [`AppError::Conflicto`] si ya estaba aprobado o rechazado; [`AppError::Validacion`] si falta
+/// el nombre, el documento o un medio de contacto, o alguno no es válido.
+pub async fn corregir_autorregistro<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+    id: AutorregistroId,
+    c: CorreccionAutorregistro,
+) -> AppResult<()>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    ctx.exigir(Permiso::AsambleasRegistrar)?;
+    let datos = DatosPersonales::validar(
+        &c.nombre,
+        &c.documento,
+        c.telefono.as_deref(),
+        c.correo.as_deref(),
+    )?;
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    let a = autorregistro_de(&mut tx, reunion, id).await?;
+    if a.estado != EstadoAutorregistro::Pendiente {
+        return Err(AppError::Conflicto(
+            "solo se corrige un registro pendiente de validar".into(),
+        ));
+    }
+    tx.corregir_autorregistro(
+        id,
+        &datos.nombre,
+        &datos.documento,
+        datos.telefono.as_deref(),
+        datos.correo.as_deref(),
+    )
+    .await?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_CORREGIR, "autorregistro", id.as_uuid()).con_detalle(
+            DetalleAuditoria::vacio()
+                .con("con_whatsapp", datos.telefono.is_some())?
+                .con("con_buzon", datos.correo.is_some())?,
+        ),
+    )
+    .await?;
+    tx.avisar_en_vivo(reunion).await?;
+    tx.confirmar().await
 }
 
 /// Rechaza un autorregistro pendiente: el bien queda libre para otro registro.

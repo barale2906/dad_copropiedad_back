@@ -45,7 +45,8 @@ pub const MAX_ROTULOS_POR_FILA: u32 = 6;
 /// Qué rótulos imprimir: la serie `prefijo` + número y cuántos ejemplares de cada uno.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaqueteRotulos {
-    /// Letras que anteceden al número (`ASM`).
+    /// Letras que anteceden al número (`ASM`). Vacío por omisión: los rótulos se leen con pistola
+    /// o se digitan en la mesa, y solo con números es más rápido.
     pub prefijo: String,
     /// Primer número de la serie.
     pub desde: u32,
@@ -418,7 +419,7 @@ where
     tx.actas_publicadas().await
 }
 
-/// PDF con rótulos genéricos numerados (`prefijo` + número) en Code 128 para imprimir, con los
+/// PDF con rótulos genéricos numerados (`prefijo` opcional + número) en Code 128 para imprimir, con los
 /// ejemplares de cada número que pida el paquete (uno por pregunta votada en papel) y los que
 /// quepan por línea. No depende del estado de la reunión: se puede imprimir desde la convocatoria.
 ///
