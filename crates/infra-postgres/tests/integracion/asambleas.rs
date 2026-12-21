@@ -518,6 +518,127 @@ async fn seiscientos_votos_simultaneos_quedan_uno_por_bien(duenio: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn cambiar_el_rotulo_deja_en_la_auditoria_el_anterior_y_el_nuevo_y_conserva_el_historial(
+    duenio: PgPool,
+) {
+    let p = ph(&duenio, 3, Decimal::new(30, 2), 303).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = en_registro(&u, &p).await;
+    let a = registrar(&u, &p, &r, 0, &[1]).await;
+    let cambiar = |codigo: Option<&str>| {
+        application::casos_uso::asambleas::registro::asignar_rotulo(
+            &u,
+            &RelojSistema,
+            &p.ctx,
+            r.id,
+            a,
+            codigo.map(|c| domain::CodigoRotulo::new(c).expect("rótulo")),
+        )
+    };
+    cambiar(Some("R-0001")).await.expect("liga");
+    cambiar(Some("R-0002")).await.expect("cambia");
+    cambiar(None).await.expect("libera");
+
+    let cambios: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT detalle FROM auditoria
+         WHERE entidad_id = $1 AND accion = 'asambleas.rotulo.asignar' ORDER BY id",
+    )
+    .bind(a.as_uuid())
+    .fetch_all(&duenio)
+    .await
+    .expect("auditoría");
+    assert_eq!(
+        cambios,
+        vec![
+            serde_json::json!({"rotulo_anterior": null, "rotulo_nuevo": "R-0001"}),
+            serde_json::json!({"rotulo_anterior": "R-0001", "rotulo_nuevo": "R-0002"}),
+            serde_json::json!({"rotulo_anterior": "R-0002", "rotulo_nuevo": null}),
+        ]
+    );
+    // Cada asignación queda en `rotulos` con su liberación; ninguno sigue vigente.
+    assert_eq!(
+        contar(
+            &duenio,
+            "SELECT count(*) FROM rotulos WHERE asistente_id = $1 AND liberado_en IS NOT NULL",
+            a.as_uuid()
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        contar(
+            &duenio,
+            "SELECT count(*) FROM rotulos WHERE asistente_id = $1 AND liberado_en IS NULL",
+            a.as_uuid()
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn el_rotulo_impreso_con_ceros_y_el_digitado_sin_ceros_son_el_mismo(duenio: PgPool) {
+    let p = ph(&duenio, 3, Decimal::new(30, 2), 304).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = en_registro(&u, &p).await;
+    let a = registrar(&u, &p, &r, 0, &[1]).await;
+    let b = registrar(&u, &p, &r, 2, &[]).await;
+    let ligar = |asistente, codigo: &'static str| {
+        application::casos_uso::asambleas::registro::asignar_rotulo(
+            &u,
+            &RelojSistema,
+            &p.ctx,
+            r.id,
+            asistente,
+            Some(domain::CodigoRotulo::new(codigo).expect("rótulo")),
+        )
+    };
+    // La mesa digita «2»; la pistola lee «0002» del rótulo impreso.
+    ligar(a, "2").await.expect("liga");
+    let guardado: String = sqlx::query_scalar(
+        "SELECT codigo FROM rotulos WHERE asistente_id = $1 AND liberado_en IS NULL",
+    )
+    .bind(a.as_uuid())
+    .fetch_one(&duenio)
+    .await
+    .expect("rótulo vigente");
+    assert_eq!(guardado, "2");
+    // El mismo rótulo, leído con ceros, ya lo tiene otro asistente: no se puede repetir.
+    assert!(matches!(
+        ligar(b, "0002").await,
+        Err(AppError::Conflicto(_))
+    ));
+
+    // Y la lectura con ceros encuentra al asistente que lo digitó sin ellos.
+    let r = instalar(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("instala");
+    let q = abierta(&u, &p, &r).await;
+    let lectura = SolicitudVoto {
+        votante: Votante::Rotulo(domain::CodigoRotulo::new("0002").expect("rótulo")),
+        canal: Canal::Rotulo,
+        ..voto(&r, &q, a, 0, "puesto-ceros")
+    };
+    let v = emitir_voto(&u, &RelojSistema, &p.ctx, lectura)
+        .await
+        .expect("vota con el rótulo leído");
+    assert_eq!(v.asistente_id, a);
+
+    // La BD también lo exige: ningún código solo numérico empieza por cero.
+    let err = sqlx::query(
+        "INSERT INTO rotulos (id, tenant_id, reunion_id, codigo, asistente_id, asignado_en)
+         VALUES (gen_random_uuid(), $1, $2, '0009', $3, now())",
+    )
+    .bind(p.ctx.tenant_id.as_uuid())
+    .bind(r.id.as_uuid())
+    .bind(b.as_uuid())
+    .execute(&duenio)
+    .await
+    .expect_err("rechaza ceros a la izquierda");
+    assert!(err.to_string().contains("ck_rotulo_numerico_sin_ceros"));
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn doble_escaneo_del_mismo_rotulo_en_dos_puestos_registra_un_voto(duenio: PgPool) {
     let p = ph(&duenio, 3, Decimal::new(30, 2), 302).await;
     let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);

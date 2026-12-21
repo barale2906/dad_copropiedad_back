@@ -120,7 +120,10 @@ enum_texto!(MomentoQuorum {
 /// Código de un rótulo preimpreso (Code 128) que la mesa liga a un asistente.
 ///
 /// Se normaliza a mayúsculas; admite letras, dígitos y guion (hasta 32), lo que un lector USB
-/// de código de barras «teclea» al escanear.
+/// de código de barras «teclea» al escanear. Un código **solo de dígitos** pierde los ceros a la
+/// izquierda (`0002` y `2` son el mismo rótulo): lo que se digita a mano y lo que lee la pistola
+/// del rótulo impreso (`0002`) deben encontrar al mismo asistente. Con prefijo (`R-0042`) se
+/// conserva tal cual.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CodigoRotulo(String);
@@ -143,16 +146,27 @@ impl CodigoRotulo {
                 regla: "de 1 a 32 letras, dígitos o guiones",
             });
         }
+        if v.chars().all(|c| c.is_ascii_digit()) {
+            // «0000» es el rótulo 0: nunca queda vacío.
+            let sin_ceros = v.trim_start_matches('0');
+            return Ok(Self(
+                if sin_ceros.is_empty() { "0" } else { sin_ceros }.to_owned(),
+            ));
+        }
         Ok(Self(v))
     }
 
-    /// Código del paquete de rótulos genéricos: `prefijo` + número con ceros (p. ej. `R-0042`).
+    /// Texto que se imprime en el rótulo del paquete genérico: `prefijo` + número con ceros
+    /// (p. ej. `R-0042`, o `0042` sin prefijo). Al leerlo, [`CodigoRotulo::new`] lo reconoce igual
+    /// que el número sin ceros.
     ///
     /// # Errors
     ///
     /// [`DominioError::DatoInvalido`] si el resultado no es un código válido.
-    pub fn numerado(prefijo: &str, numero: u32, digitos: usize) -> Result<Self, DominioError> {
-        Self::new(&format!("{prefijo}{numero:0digitos$}"))
+    pub fn impreso(prefijo: &str, numero: u32, digitos: usize) -> Result<String, DominioError> {
+        let texto = format!("{prefijo}{numero:0digitos$}").to_ascii_uppercase();
+        Self::new(&texto)?;
+        Ok(texto)
     }
 
     /// Código normalizado.
@@ -203,17 +217,43 @@ mod tests {
         assert!(CodigoRotulo::new("").is_err());
         assert!(CodigoRotulo::new("R 1").is_err());
         assert!(CodigoRotulo::new(&"A".repeat(33)).is_err());
-        assert_eq!(
-            CodigoRotulo::numerado("R-", 7, 4).unwrap().as_str(),
-            "R-0007"
-        );
+        assert_eq!(CodigoRotulo::impreso("R-", 7, 4).unwrap(), "R-0007");
     }
 
     #[test]
-    fn el_rotulo_sin_prefijo_es_solo_numeros() {
-        let codigo = CodigoRotulo::numerado("", 42, 4).unwrap();
-        assert_eq!(codigo.as_str(), "0042");
-        assert!(codigo.as_str().chars().all(|c| c.is_ascii_digit()));
+    fn el_rotulo_sin_prefijo_es_solo_numeros_y_se_imprime_con_ceros() {
+        let impreso = CodigoRotulo::impreso("", 42, 4).unwrap();
+        assert_eq!(impreso, "0042");
+        assert!(impreso.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn el_rotulo_solo_numerico_ignora_los_ceros_a_la_izquierda() {
+        let leido = CodigoRotulo::new("0002").unwrap();
+        assert_eq!(leido, CodigoRotulo::new("2").unwrap());
+        assert_eq!(leido, CodigoRotulo::new(" 00002 ").unwrap());
+        assert_eq!(leido.as_str(), "2");
+        assert_eq!(CodigoRotulo::new("0000").unwrap().as_str(), "0");
+        // El rótulo impreso se reconoce tal cual lo lee la pistola.
+        let impreso = CodigoRotulo::impreso("", 2, 4).unwrap();
+        assert_eq!(CodigoRotulo::new(&impreso).unwrap().as_str(), "2");
+    }
+
+    #[test]
+    fn el_rotulo_con_prefijo_conserva_sus_ceros_y_distingue_otros_numeros() {
+        assert_eq!(CodigoRotulo::new("R-0002").unwrap().as_str(), "R-0002");
+        assert_ne!(
+            CodigoRotulo::new("R-0002").unwrap(),
+            CodigoRotulo::new("R-2").unwrap()
+        );
+        assert_ne!(
+            CodigoRotulo::new("20").unwrap(),
+            CodigoRotulo::new("2").unwrap()
+        );
+        assert_ne!(
+            CodigoRotulo::new("A002").unwrap(),
+            CodigoRotulo::new("A2").unwrap()
+        );
     }
 
     #[test]

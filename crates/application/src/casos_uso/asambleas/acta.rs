@@ -476,7 +476,7 @@ where
     };
     let digitos = (desde.saturating_add(cantidad)).to_string().len().max(4);
     let codigos = (desde..desde.saturating_add(cantidad))
-        .map(|n| domain::CodigoRotulo::numerado(prefijo, n, digitos).map(|c| c.as_str().to_owned()))
+        .map(|n| domain::CodigoRotulo::impreso(prefijo, n, digitos))
         .collect::<Result<Vec<_>, _>>()?;
     generador
         .rotulos(&HojaRotulos {
