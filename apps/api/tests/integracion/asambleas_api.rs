@@ -170,6 +170,52 @@ async fn sin_el_modulo_no_hay_asambleas(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
+async fn un_celular_ya_registrado_ofrece_sumar_el_inmueble_a_ese_asistente(pool: PgPool) {
+    let (ph, bienes, personas) = ph_con_bienes(pool, 3, "0.3").await;
+    let r = en_registro(&ph).await;
+    let asistentes = format!("/asambleas/{r}/asistentes");
+    let registro = |i: usize, telefono: &str| json!({ "persona_id": personas[i], "bienes_propios": [bienes[i]], "telefono": telefono });
+    let ana = ok(
+        &ph,
+        Method::POST,
+        &asistentes,
+        Some(registro(0, "3001112233")),
+        StatusCode::CREATED,
+    )
+    .await;
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &asistentes,
+            Some(registro(1, "+57 300 111 2233")),
+        )
+        .await;
+    assert_eq!(
+        (s, &v["error"]["codigo"]),
+        (StatusCode::CONFLICT, &json!("telefono_en_uso")),
+        "{v}"
+    );
+    let nombre = ana["asistente"]["nombre"].as_str().expect("nombre");
+    assert!(
+        v["error"]["mensaje"]
+            .as_str()
+            .is_some_and(|m| m.contains(nombre)),
+        "dice quién lo tiene: {v}"
+    );
+
+    // La salida que se ofrece: ese inmueble, con poder, al asistente que ya tiene el celular.
+    let ana = ok(
+        &ph,
+        Method::POST,
+        &format!("{asistentes}/{}/poderes", id(&ana["asistente"])),
+        Some(json!({ "bien_privado_id": bienes[1] })),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(ana["bienes"].as_array().map(Vec::len), Some(2));
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
 async fn flujo_completo_de_una_asamblea_por_la_api(pool: PgPool) {
     let (ph, bienes, personas) = ph_con_bienes(pool, 3, "0.3").await;
     let r = en_registro(&ph).await;

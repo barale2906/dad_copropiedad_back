@@ -27,7 +27,7 @@ use super::{
     votaciones::{
         ResultadoVoto, SolicitudVoto, Votante, emitir_en, enviar_pregunta, habilitar_en_abiertas,
     },
-    whatsapp::payload_confirmar,
+    whatsapp::{codigos, payload_confirmar},
 };
 use crate::{
     AppError, AppResult, Contexto,
@@ -156,6 +156,8 @@ pub struct ResultadoRegistro {
 /// - [`AppError::Conflicto`] si un bien no lo representa la persona, ya está en otro
 ///   asistente presente, el apoderado tiene un cargo prohibido o supera el máximo de poderes; con
 ///   el registro cerrado, sin `autorizacion_tardio` o si la persona ya es asistente.
+/// - [`AppError::TelefonoEnUso`] si el celular (el indicado o, sin él, el del censo) ya es de otro
+///   asistente de la reunión.
 /// - [`AppError::Validacion`] si falta el soporte obligatorio, no hay bienes o el teléfono es
 ///   inválido.
 pub async fn registrar_asistente<U>(
@@ -213,19 +215,28 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
     let tardio = exigir_registro_abierto_o_tardio(ctx, &r, registro.autorizacion_tardio.as_ref())?;
     let ahora = reloj.ahora();
     let persona = persona_de(tx, &registro.persona).await?;
-    let telefono = match registro
+    let actual = tx.asistente_de_persona(r.id, persona.id).await?;
+    if actual.is_some() && tardio.is_some() {
+        // La autorización de tardío es para quien llega, no para que un asistente sume bienes.
+        return Err(sin_mas_bienes());
+    }
+    let telefono_actual = actual.as_ref().and_then(|a| a.telefono.clone());
+    let indicado = registro
         .telefono
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => Some(normalizar_telefono(t)?),
-        None => persona.telefono.clone(),
+        .filter(|t| !t.is_empty());
+    let telefono = match (indicado, &telefono_actual) {
+        (Some(t), _) => Some(normalizar_telefono(t)?),
+        // Sumar bienes sin indicar celular conserva el que ya usa (y su ventana de WhatsApp).
+        (None, Some(t)) => Some(normalizar_telefono(t)?),
+        (None, None) => persona.telefono.clone(),
     };
+    if let Some(tel) = &telefono {
+        exigir_telefono_libre(tx, r.id, actual.as_ref(), tel).await?;
+    }
 
-    let (asistente_id, nuevo) = match tx.asistente_de_persona(r.id, persona.id).await? {
-        // La autorización de tardío es para quien llega, no para que un asistente sume bienes.
-        Some(_) if tardio.is_some() => return Err(sin_mas_bienes()),
+    let (asistente_id, nuevo) = match actual {
         Some(a) => (a.id, false),
         None => {
             let a = AsistenteNuevo {
@@ -305,7 +316,9 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
     } else {
         None
     };
-    if let Some(tel) = &telefono {
+    if let Some(tel) = &telefono
+        && (indicado.is_some() || telefono_actual.is_none())
+    {
         tx.actualizar_medios(asistente_id, Some(tel.as_str()), None, None, None)
             .await?;
     }
@@ -417,6 +430,37 @@ async fn marcar_tardio<T: TxAsambleas>(
         ),
     )
     .await
+}
+
+/// Un celular es de un solo asistente por reunión: vota una vez por todos sus bienes, así que quien
+/// va a votar con él los reúne en ese asistente. No aplica si el asistente conserva el número que
+/// ya tenía, ni frente a uno que se quedó sin bienes.
+async fn exigir_telefono_libre<T: TxAsambleas>(
+    tx: &mut T,
+    reunion: ReunionId,
+    asistente: Option<&Asistente>,
+    telefono: &Telefono,
+) -> AppResult<()> {
+    if asistente.is_some_and(|a| a.telefono.as_deref() == Some(telefono.as_str())) {
+        return Ok(());
+    }
+    let otro = tx
+        .asistentes_por_telefono(telefono.as_str())
+        .await?
+        .into_iter()
+        .find(|a| {
+            a.reunion_id == reunion
+                && !a.bienes.is_empty()
+                && asistente.is_none_or(|propio| propio.id != a.id)
+        });
+    match otro {
+        Some(a) => Err(AppError::TelefonoEnUso(format!(
+            "{} ({})",
+            a.nombre,
+            codigos(&a)
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn presencia(asistente: AsistenteId, ctx: &Contexto, ahora: DateTime<Utc>) -> Presencia {
@@ -1059,7 +1103,8 @@ pub(crate) async fn enviar_confirmacion<T: TxAsambleas>(
 /// # Errors
 ///
 /// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Validacion`] si el
-/// teléfono es inválido o no hay líneas activas.
+/// teléfono es inválido o no hay líneas activas; [`AppError::TelefonoEnUso`] si el número nuevo ya es
+/// de otro asistente.
 pub async fn reenviar_confirmacion<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -1078,6 +1123,7 @@ where
     let a = asistente_de(&mut tx, reunion, asistente).await?;
     if let Some(t) = telefono {
         let tel = normalizar_telefono(t)?;
+        exigir_telefono_libre(&mut tx, reunion, Some(&a), &tel).await?;
         // Un número nuevo empieza su propia ventana: se olvida la línea y la confirmación.
         let mismo = a.telefono.as_deref() == Some(tel.as_str());
         tx.actualizar_medios(

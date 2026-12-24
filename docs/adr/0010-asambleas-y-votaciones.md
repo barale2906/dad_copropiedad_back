@@ -216,3 +216,12 @@ caracteres; las filas de lista admiten 200) y solo vota si ese asistente es de l
 pregunta y su teléfono es el del mensaje. Los botones ya enviados, sin asistente, siguen votando
 cuando el teléfono es de un solo asistente de la reunión; si es de varios no se adivina: se reenvía
 la pregunta, con botones nuevos, a los presentes que faltan por votarla.
+
+**2026-12-24: un celular, un asistente por asamblea.** La causa de los votos cruzados era que la mesa
+podía registrar el mismo celular en asistentes distintos. Quien va a votar con un solo celular es un
+solo asistente que reúne varios inmuebles (propios o con poder) y vota una vez por todos, así que el
+registro rechaza el número repetido (409 `telefono_en_uso`), dice quién lo tiene y la mesa le agrega el
+inmueble a ese asistente o escribe otro número. Se compara el número ya normalizado, venga de la mesa,
+del censo o de un registro adelantado, y solo dentro de la misma reunión. No es una restricción de la
+base de datos: hay asistentes anteriores que lo repiten y la consulta por escrito toma los celulares
+del censo; para ellos el botón de voto lleva el asistente.

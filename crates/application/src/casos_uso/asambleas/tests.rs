@@ -16,8 +16,9 @@ use rust_decimal::{Decimal, dec};
 use super::{
     registro::{
         FilaMesa, PersonaAsistente, PoderRecibido, RegistroAsistente, ResultadoRegistro,
-        asignar_rotulo, asistentes_de_reunion, listar_poderes, registrar_asistente,
-        registrar_poder, registrar_reingreso, registrar_salida, votar_con_papeleta,
+        asignar_rotulo, asistentes_de_reunion, listar_poderes, reenviar_confirmacion,
+        registrar_asistente, registrar_poder, registrar_reingreso, registrar_salida,
+        votar_con_papeleta,
     },
     reuniones::{
         DatosPunto, DatosSegunda, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
@@ -38,7 +39,7 @@ use crate::{
     AppError, AppResult, Contexto,
     outbox::MensajeOutbox,
     puertos::{
-        SesionesConversacion,
+        RepositorioAsambleas, SesionesConversacion, Transaccion, UnidadDeTrabajo,
         asambleas::{
             AcuseEntrega, AsistenciaTelefono, ConfiguracionReunion, DirectorioAsambleas,
             PreguntaGuardada, Reunion,
@@ -1529,15 +1530,17 @@ async fn instalada_con_celular_compartido(
     let r = en_registro(e, ConfiguracionReunion::default()).await;
     let mut asistentes = Vec::new();
     for i in 0..n {
-        let datos = RegistroAsistente {
-            telefono: Some(telefono(0)),
-            ..registro(&r, e.duenos[i], vec![e.bienes[i]], Vec::new())
-        };
-        let a = registrar_asistente(&e.unidad, &reloj(), &e.ctx, datos)
+        let a = registrar(e, &r, i, &[])
             .await
             .expect("registra")
             .asistente
             .id;
+        // El registro ya no admite repetir un celular; en lo registrado antes sí se repite.
+        let mut tx = e.unidad.iniciar(&e.ctx).await.expect("tx");
+        tx.actualizar_medios(a, Some(&telefono(0)), None, None, None)
+            .await
+            .expect("celular compartido");
+        tx.confirmar().await.expect("confirma");
         tocar(
             s,
             &format!("wamid.confirma.{i}"),
@@ -1597,6 +1600,125 @@ fn quien_voto(e: &Entorno, p: &PreguntaGuardada) -> Vec<(BienPrivadoId, domain::
         .into_iter()
         .map(|x| (x.bien_privado_id, x.asistente_id))
         .collect()
+}
+
+#[tokio::test]
+async fn un_celular_ya_registrado_no_se_repite_y_el_inmueble_se_suma_a_ese_asistente() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let ana = registrar(&e, &r, 0, &[]).await.expect("registra").asistente;
+
+    // El mismo celular, escrito sin indicativo, para el dueño de otro inmueble.
+    let con_celular = |tel: &str| RegistroAsistente {
+        telefono: Some(tel.into()),
+        ..registro(&r, e.duenos[1], vec![e.bienes[1]], Vec::new())
+    };
+    let error = registrar_asistente(&e.unidad, &reloj(), &e.ctx, con_celular("3001110000"))
+        .await
+        .expect_err("celular en uso");
+    assert!(
+        matches!(&error, AppError::TelefonoEnUso(quien) if quien == "Propietario 0 (T1-101)"),
+        "{error:?}"
+    );
+    assert_eq!(
+        e.unidad.datos().asambleas.asistentes.len(),
+        1,
+        "nada quedó a medias"
+    );
+
+    // Lo que ofrece la mesa: el inmueble se suma, con poder, a quien ya tiene el celular.
+    let poder = PoderRecibido {
+        bien_privado_id: e.bienes[1],
+        soporte_archivo_id: None,
+        soporte_aparte: false,
+    };
+    let ana = registrar_poder(&e.unidad, &reloj(), &e.ctx, r.id, ana.id, poder)
+        .await
+        .expect("suma el inmueble");
+    assert_eq!(ana.bienes.len(), 2);
+}
+
+#[tokio::test]
+async fn el_celular_del_censo_tampoco_se_repite_y_con_otro_numero_si_se_registra() {
+    let e = entorno();
+    e.unidad.con_datos(|d| {
+        d.personas[1].telefono = Some(Telefono::new(&telefono(0)).expect("teléfono"));
+    });
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    registrar(&e, &r, 0, &[]).await.expect("registra");
+    assert!(matches!(
+        registrar(&e, &r, 1, &[]).await,
+        Err(AppError::TelefonoEnUso(_))
+    ));
+    let otro = RegistroAsistente {
+        telefono: Some(telefono(9)),
+        ..registro(&r, e.duenos[1], vec![e.bienes[1]], Vec::new())
+    };
+    let beto = registrar_asistente(&e.unidad, &reloj(), &e.ctx, otro)
+        .await
+        .expect("otro celular")
+        .asistente;
+
+    let reloj = reloj();
+    // Cambiarle después el número por el que ya está en uso tampoco se admite.
+    let cambio = |tel: &'static str| {
+        reenviar_confirmacion(&e.unidad, &reloj, &e.ctx, r.id, beto.id, Some(tel))
+    };
+    assert!(matches!(
+        cambio("3001110000").await,
+        Err(AppError::TelefonoEnUso(_))
+    ));
+    cambio("3001110009").await.expect("el suyo sí");
+}
+
+#[tokio::test]
+async fn el_mismo_celular_sirve_en_otra_asamblea() {
+    let e = entorno();
+    for _ in 0..2 {
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        registrar(&e, &r, 0, &[]).await.expect("registra");
+    }
+}
+
+#[tokio::test]
+async fn sumar_un_bien_propio_sin_indicar_celular_conserva_el_confirmado() {
+    let e = entorno();
+    e.unidad
+        .con_datos(|d| d.titularidades[1].persona_id = e.duenos[0]);
+    let (sesiones, directorio, reloj) = (Sesiones::default(), Directorio(Vec::new()), reloj());
+    let s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    // Se registró con un celular distinto al del censo y confirmó desde él.
+    e.unidad.con_datos(|d| {
+        d.personas[0].telefono = Some(Telefono::new(&telefono(7)).expect("teléfono"));
+    });
+    let datos = RegistroAsistente {
+        telefono: Some(telefono(0)),
+        ..registro(&r, e.duenos[0], vec![e.bienes[0]], Vec::new())
+    };
+    let a = registrar_asistente(&e.unidad, &reloj, &e.ctx, datos)
+        .await
+        .expect("registra")
+        .asistente
+        .id;
+    tocar(&s, "wamid.c", payload_confirmar(e.ctx.tenant_id, a)).await;
+
+    let mas = RegistroAsistente {
+        enviar_confirmacion: false,
+        ..registro(&r, e.duenos[0], vec![e.bienes[1]], Vec::new())
+    };
+    let a = registrar_asistente(&e.unidad, &reloj, &e.ctx, mas)
+        .await
+        .expect("suma")
+        .asistente;
+    assert_eq!(a.bienes.len(), 2);
+    assert_eq!(a.telefono, Some(telefono(0)));
+    assert!(a.whatsapp_confirmado_en.is_some());
 }
 
 #[tokio::test]
@@ -2525,7 +2647,8 @@ mod autorregistro {
             codigo: codigo.into(),
             nombre: "Ana Pérez".into(),
             documento: documento.into(),
-            telefono: Some("3001234567".into()),
+            // Uno por bien: un celular es de un solo asistente.
+            telefono: Some(format!("30012345{}", 67 + bien)),
             correo: Some("ana@correo.co".into()),
         }
     }

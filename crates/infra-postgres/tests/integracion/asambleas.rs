@@ -874,13 +874,6 @@ async fn dos_asambleas_simultaneas_con_el_mismo_telefono_no_mezclan_votos(duenio
 async fn asistentes_con_el_mismo_telefono_votan_cada_uno_por_su_bien(duenio: PgPool) {
     linea(&duenio, "PNID-3").await;
     let p = ph(&duenio, 3, Decimal::new(30, 2), 305).await;
-    // El mismo celular para los tres propietarios.
-    sqlx::query("UPDATE personas SET telefono = $2 WHERE tenant_id = $1")
-        .bind(p.tenant.as_uuid())
-        .bind(telefono(305, 0))
-        .execute(&duenio)
-        .await
-        .expect("celular compartido");
     let app = pool_como_app(&duenio).await;
     let u = UnidadDeTrabajoPg::new(app.clone());
     let r = en_registro(&u, &p).await;
@@ -888,6 +881,13 @@ async fn asistentes_con_el_mismo_telefono_votan_cada_uno_por_su_bien(duenio: PgP
     for i in 0..3 {
         asistentes.push(registrar(&u, &p, &r, i, &[]).await);
     }
+    // El registro ya no admite repetir un celular; en lo registrado antes sí se repite.
+    sqlx::query("UPDATE asistentes SET telefono = $2 WHERE reunion_id = $1")
+        .bind(r.id.as_uuid())
+        .bind(telefono(305, 0))
+        .execute(&duenio)
+        .await
+        .expect("celular compartido");
     let r = instalar(&u, &RelojSistema, &p.ctx, r.id)
         .await
         .expect("instala");

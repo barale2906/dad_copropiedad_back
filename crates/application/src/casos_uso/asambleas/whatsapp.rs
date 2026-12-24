@@ -91,7 +91,8 @@ pub fn leer_payload_confirmar(id: &str) -> Option<(TenantId, AsistenteId)> {
     Some((TenantId::from_uuid(u[0]), AsistenteId::from_uuid(u[1])))
 }
 
-fn codigos(a: &Asistente) -> String {
+/// Bienes del asistente en una línea: el código del primero y cuántos más tiene.
+pub(crate) fn codigos(a: &Asistente) -> String {
     match a.bienes.as_slice() {
         [] => "sin bienes".into(),
         [uno] => uno.codigo.clone(),
