@@ -268,7 +268,7 @@ Alternativa a utoipa: `aide` (genera OpenAPI desde los tipos de Axum). Se elige 
 6. **Append-only:** `participaciones`, `votos`, `fotos_quorum`, `envios_convocatoria` y `auditoria` rechazan UPDATE/DELETE/TRUNCATE (triggers + permisos).
 7. Solo preguntas `abierta` de reuniones `instalada` reciben votos, y solo de bienes habilitados de asistentes **presentes**.
 8. **Acta:** cada participación guarda hora, canal (`web`/`whatsapp`/`presencial`/`rotulo`), asistente, apoderado y quién la registró (operador o puesto).
-9. **Asambleas simultáneas:** cada botón o fila de WhatsApp lleva `vt:{tenant}:{pregunta}:{opcion}`; el voto se aplica a esa pregunta y se verifica que el teléfono sea de un asistente de su reunión. El texto libre solo vota si hay **una** pregunta pendiente para ese teléfono.
+9. **Asambleas simultáneas:** cada botón o fila de WhatsApp lleva `vt:{tenant}:{pregunta}:{opcion}:{asistente}`; el voto se aplica a esa pregunta y a **ese asistente** (varios de una reunión pueden compartir teléfono), y se verifica que sea de su reunión y que el teléfono del mensaje sea el suyo; nunca se vota por «el primero que coincida». Un botón del formato anterior (sin asistente) solo vota si el teléfono es de un único asistente de la reunión; si es de varios, se reenvía la pregunta a los presentes que faltan. El texto libre solo vota si hay **una** pregunta pendiente para ese teléfono.
 
 ### Mensajería (gateway)
 - Webhook: verificar `X-Hub-Signature-256` sobre el cuerpo **crudo** antes de deserializar; responder rápido. Orden de atención: botones de visitas (`vis:`), asamblea y chat.

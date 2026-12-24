@@ -62,8 +62,9 @@ asambleas a la vez con las mismas líneas de WhatsApp.
   (paquetes preimpresos, hoja en PDF) y envía la plantilla `confirmar_asistencia` con un botón
   «Confirmar» que abre la ventana de 24 h de Meta. La mesa ve si la plantilla falló (acuses
   `statuses`) para entregar el rótulo.
-- **WhatsApp**: cada botón o fila lleva `vt:{tenant}:{pregunta}:{opcion}`: dos asambleas
-  simultáneas nunca mezclan votos. El texto libre solo vota con una única pregunta pendiente.
+- **WhatsApp**: cada botón o fila lleva `vt:{tenant}:{pregunta}:{opcion}:{asistente}`: dos
+  asambleas simultáneas nunca mezclan votos, ni dos asistentes que comparten teléfono (ver
+  «Cambios», 2026-12-24). El texto libre solo vota con una única pregunta pendiente.
 - El celular que digita la mesa queda solo en el asistente de esa asamblea; no se guarda en el
   censo (un apoderado puede ser alguien que no vuelve: su número no sirve para otra cosa).
 - **Puestos de escaneo** (rótulo → opción) y **voto asistido** por operador: exigen
@@ -206,3 +207,12 @@ haría fallar la autenticación. Lo que cambia por entidad es el nombre visible 
 de la plataforma y los mensajes sin entidad salen con el nombre por defecto). El gateway limita
 el ritmo con `SMTP_MAX_POR_MINUTO` (20 por omisión) para no dañar la reputación de la IP con una
 ráfaga: las convocatorias grandes tardan más, pero el outbox conserva lo pendiente.
+
+**2026-12-24: el botón de voto lleva el asistente.** Un mismo celular puede estar en varios
+asistentes de una reunión (una familia, un apoderado registrado aparte). El id del botón no decía
+por cuál era el voto y se tomaba el primero con ese teléfono: el voto quedaba en el asistente
+equivocado o respondía «ya votaron». El id pasa a `vt:{tenant}:{pregunta}:{opcion}:{asistente}` (150
+caracteres; las filas de lista admiten 200) y solo vota si ese asistente es de la reunión de la
+pregunta y su teléfono es el del mensaje. Los botones ya enviados, sin asistente, siguen votando
+cuando el teléfono es de un solo asistente de la reunión; si es de varios no se adivina: se reenvía
+la pregunta, con botones nuevos, a los presentes que faltan por votarla.

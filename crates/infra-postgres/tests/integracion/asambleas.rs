@@ -1,6 +1,6 @@
 //! Integración del plan 06 sobre PostgreSQL como `dad_app`: flujo completo de una asamblea,
 //! votos concurrentes (un solo registro por bien), doble escaneo del mismo rótulo, dos
-//! asambleas simultáneas con el mismo teléfono, avisos en vivo (`pg_notify`), reparto de
+//! asambleas simultáneas con el mismo teléfono, varios asistentes con el mismo teléfono, avisos en vivo (`pg_notify`), reparto de
 //! líneas, acuses de entrega, temporizador y líneas/tarifas de plataforma.
 
 use crate::comun;
@@ -29,7 +29,10 @@ use application::{
             DefinicionPregunta, SolicitudVoto, Votante, abrir_pregunta, cerrar_pregunta,
             cerrar_vencidas, crear_pregunta, emitir_voto,
         },
-        whatsapp::{ServiciosAsamblea, atender_mensaje_asamblea, id_voto, payload_confirmar},
+        whatsapp::{
+            ResultadoAsamblea, ServiciosAsamblea, atender_mensaje_asamblea, id_voto,
+            payload_confirmar,
+        },
     },
     puertos::{
         DirectorioAsambleas, RelojSistema, RepositorioAsambleas, UnidadDeTrabajo,
@@ -798,7 +801,7 @@ async fn dos_asambleas_simultaneas_con_el_mismo_telefono_no_mezclan_votos(duenio
         &mensaje(
             "wamid.va",
             ContenidoEntrante::Respuesta {
-                id: id_voto(a.tenant, qa.pregunta.id, qa.pregunta.opciones[0].id),
+                id: id_voto(a.tenant, qa.pregunta.id, qa.pregunta.opciones[0].id, asis_a),
                 titulo: "1. Sí".into(),
             },
         ),
@@ -865,6 +868,85 @@ async fn dos_asambleas_simultaneas_con_el_mismo_telefono_no_mezclan_votos(duenio
         .await,
         2
     );
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn asistentes_con_el_mismo_telefono_votan_cada_uno_por_su_bien(duenio: PgPool) {
+    linea(&duenio, "PNID-3").await;
+    let p = ph(&duenio, 3, Decimal::new(30, 2), 305).await;
+    // El mismo celular para los tres propietarios.
+    sqlx::query("UPDATE personas SET telefono = $2 WHERE tenant_id = $1")
+        .bind(p.tenant.as_uuid())
+        .bind(telefono(305, 0))
+        .execute(&duenio)
+        .await
+        .expect("celular compartido");
+    let app = pool_como_app(&duenio).await;
+    let u = UnidadDeTrabajoPg::new(app.clone());
+    let r = en_registro(&u, &p).await;
+    let mut asistentes = Vec::new();
+    for i in 0..3 {
+        asistentes.push(registrar(&u, &p, &r, i, &[]).await);
+    }
+    let r = instalar(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("instala");
+    let q = abierta(&u, &p, &r).await;
+    let directorio = DirectorioAsambleasPg::new(app.clone());
+    let sesiones = SesionesChatPg::new(app.clone());
+    let s = ServiciosAsamblea {
+        unidad: &u,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &RelojSistema,
+    };
+    let tocar = |wamid: String, id: String| MensajeEntrante {
+        linea: "PNID-3".into(),
+        telefono: telefono(305, 0),
+        wamid,
+        recibido_en: Utc::now(),
+        contenido: ContenidoEntrante::Respuesta {
+            id,
+            titulo: "1. Sí".into(),
+        },
+    };
+    let opcion = q.pregunta.opciones[0].id;
+    let total = "SELECT count(*) FROM participaciones WHERE pregunta_id = $1";
+
+    // Un botón anterior, sin asistente: no adivina, reenvía la pregunta a los tres.
+    let anterior = format!("vt:{}:{}:{opcion}", p.tenant, q.pregunta.id);
+    assert_eq!(
+        atender_mensaje_asamblea(&s, &tocar("wamid.anterior".into(), anterior))
+            .await
+            .expect("reenvía"),
+        ResultadoAsamblea::Atendido { respuestas: 3 }
+    );
+    assert_eq!(contar(&duenio, total, q.pregunta.id.as_uuid()).await, 0);
+
+    // En un orden distinto al de registro, y cada toque con su reintento de Meta.
+    for i in [2, 0, 1] {
+        let boton = tocar(
+            format!("wamid.{i}"),
+            id_voto(p.tenant, q.pregunta.id, opcion, asistentes[i]),
+        );
+        for _ in 0..2 {
+            atender_mensaje_asamblea(&s, &boton).await.expect("vota");
+        }
+        let del_asistente: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT bien_privado_id, wamid FROM participaciones
+             WHERE pregunta_id = $1 AND asistente_id = $2",
+        )
+        .bind(q.pregunta.id.as_uuid())
+        .bind(asistentes[i].as_uuid())
+        .fetch_all(&duenio)
+        .await
+        .expect("participaciones");
+        assert_eq!(
+            del_asistente,
+            vec![(p.bienes[i].as_uuid(), format!("wamid.{i}"))]
+        );
+    }
+    assert_eq!(contar(&duenio, total, q.pregunta.id.as_uuid()).await, 3);
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]

@@ -441,8 +441,11 @@ mod tests {
     }
 
     /// Asamblea instalada con una pregunta sí/no abierta y un asistente presente que confirmó
-    /// WhatsApp. Devuelve (tenant, pregunta, opción «Sí»).
-    async fn asamblea_con_pregunta_abierta(duenio: &PgPool, telefono: &str) -> (Uuid, Uuid, Uuid) {
+    /// WhatsApp. Devuelve (tenant, pregunta, opción «Sí», asistente).
+    async fn asamblea_con_pregunta_abierta(
+        duenio: &PgPool,
+        telefono: &str,
+    ) -> (Uuid, Uuid, Uuid, Uuid) {
         let (t, b, p, r, a, q, o) = (
             Uuid::now_v7(),
             Uuid::now_v7(),
@@ -483,13 +486,13 @@ mod tests {
             .execute(duenio)
             .await
             .unwrap();
-        (t, q, o)
+        (t, q, o, a)
     }
 
     #[sqlx::test(migrator = "MIGRACIONES")]
     async fn un_boton_de_voto_por_el_webhook_registra_la_participacion(duenio: PgPool) {
         let telefono = "573009998877";
-        let (t, q, o) = asamblea_con_pregunta_abierta(&duenio, telefono).await;
+        let (t, q, o, a) = asamblea_con_pregunta_abierta(&duenio, telefono).await;
         let cuerpo = json!({
             "object": "whatsapp_business_account",
             "entry": [{ "id": "WABA", "changes": [{ "field": "messages", "value": {
@@ -498,7 +501,7 @@ mod tests {
                 "messages": [{ "from": telefono, "id": "wamid.voto", "timestamp": "1798000000",
                                "type": "interactive",
                                "interactive": { "type": "button_reply",
-                                                "button_reply": { "id": format!("vt:{t}:{q}:{o}"), "title": "1. Sí" } } }]
+                                                "button_reply": { "id": format!("vt:{t}:{q}:{o}:{a}"), "title": "1. Sí" } } }]
             }}]}]
         })
         .to_string();

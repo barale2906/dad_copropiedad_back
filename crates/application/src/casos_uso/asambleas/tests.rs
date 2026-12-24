@@ -44,7 +44,7 @@ use crate::{
             PreguntaGuardada, Reunion,
         },
         copropiedades::{BienPrivado, CargoVigente, Persona, Titularidad},
-        mensajeria::{ContenidoEntrante, ContenidoSaliente, MensajeEntrante},
+        mensajeria::{ContenidoEntrante, ContenidoSaliente, MensajeEntrante, MensajeSaliente},
         reloj::RelojFijo,
         sesiones::{CierreTurno, SesionGuardada},
         unidad_trabajo::memoria::UnidadEnMemoria,
@@ -1402,7 +1402,7 @@ async fn whatsapp_confirmar_vota_por_boton_y_el_reintento_de_meta_no_duplica() {
         &tel,
         "wamid.v",
         ContenidoEntrante::Respuesta {
-            id: id_voto(e.ctx.tenant_id, p.pregunta.id, p.pregunta.opciones[0].id),
+            id: id_voto(e.ctx.tenant_id, p.pregunta.id, p.pregunta.opciones[0].id, a),
             titulo: "1. Sí".into(),
         },
     );
@@ -1431,7 +1431,7 @@ async fn whatsapp_confirmar_vota_por_boton_y_el_reintento_de_meta_no_duplica() {
         &telefono(4),
         "wamid.x",
         ContenidoEntrante::Respuesta {
-            id: id_voto(e.ctx.tenant_id, p.pregunta.id, p.pregunta.opciones[1].id),
+            id: id_voto(e.ctx.tenant_id, p.pregunta.id, p.pregunta.opciones[1].id, a),
             titulo: "2. No".into(),
         },
     );
@@ -1516,6 +1516,320 @@ async fn whatsapp_texto_libre_solo_con_una_pregunta_pendiente() {
             .await
             .expect("no aplica"),
         ResultadoAsamblea::NoAplica
+    );
+}
+
+/// Varios asistentes (los dueños `0..n`) de la misma reunión instalada con el mismo celular, que
+/// ya confirmaron WhatsApp: les llega cada pregunta que se abra.
+async fn instalada_con_celular_compartido(
+    e: &Entorno,
+    s: &ServiciosAsamblea<'_, UnidadEnMemoria, Directorio, Sesiones, RelojFijo>,
+    n: usize,
+) -> (Reunion, Vec<domain::AsistenteId>) {
+    let r = en_registro(e, ConfiguracionReunion::default()).await;
+    let mut asistentes = Vec::new();
+    for i in 0..n {
+        let datos = RegistroAsistente {
+            telefono: Some(telefono(0)),
+            ..registro(&r, e.duenos[i], vec![e.bienes[i]], Vec::new())
+        };
+        let a = registrar_asistente(&e.unidad, &reloj(), &e.ctx, datos)
+            .await
+            .expect("registra")
+            .asistente
+            .id;
+        tocar(
+            s,
+            &format!("wamid.confirma.{i}"),
+            payload_confirmar(e.ctx.tenant_id, a),
+        )
+        .await;
+        asistentes.push(a);
+    }
+    let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("instala");
+    (r, asistentes)
+}
+
+/// Toca un botón desde el celular compartido (`telefono(0)`).
+async fn tocar(
+    s: &ServiciosAsamblea<'_, UnidadEnMemoria, Directorio, Sesiones, RelojFijo>,
+    wamid: &str,
+    id: String,
+) -> ResultadoAsamblea {
+    let contenido = ContenidoEntrante::Respuesta {
+        id,
+        titulo: "Botón".into(),
+    };
+    atender_mensaje_asamblea(s, &entrante(&telefono(0), wamid, contenido))
+        .await
+        .expect("atiende")
+}
+
+/// Mensajes de pregunta encolados: (cuerpo, ids de sus botones), en el orden de envío.
+fn preguntas_enviadas(e: &Entorno) -> Vec<(String, Vec<String>)> {
+    e.unidad
+        .outbox()
+        .into_iter()
+        .filter_map(|(_, ev)| match ev.mensaje {
+            MensajeOutbox::WhatsApp(MensajeSaliente {
+                contenido: ContenidoSaliente::Botones { cuerpo, botones },
+                ..
+            }) => Some((cuerpo, botones.into_iter().map(|b| b.id).collect())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Id del botón de la opción `opcion` en el último mensaje «Vota por: {codigo}».
+fn boton_de(e: &Entorno, codigo: &str, opcion: usize) -> String {
+    preguntas_enviadas(e)
+        .into_iter()
+        .rfind(|(cuerpo, _)| cuerpo.ends_with(&format!("Vota por: {codigo}")))
+        .map(|(_, ids)| ids[opcion].clone())
+        .expect("mensaje de la pregunta")
+}
+
+/// (bien, asistente) de cada participación, en el orden en que se votó.
+fn quien_voto(e: &Entorno, p: &PreguntaGuardada) -> Vec<(BienPrivadoId, domain::AsistenteId)> {
+    participaciones(e, p.pregunta.id)
+        .into_iter()
+        .map(|x| (x.bien_privado_id, x.asistente_id))
+        .collect()
+}
+
+#[tokio::test]
+async fn con_celular_compartido_cada_boton_vota_por_su_inmueble() {
+    let e = entorno();
+    let (sesiones, directorio, reloj) = (Sesiones::default(), Directorio(Vec::new()), reloj());
+    let s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let (r, a) = instalada_con_celular_compartido(&e, &s, 3).await;
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+
+    // En un orden distinto al de registro.
+    let mut esperado = Vec::new();
+    for (i, codigo, opcion) in [(2, "T1-301", 0), (0, "T1-101", 1), (1, "T1-201", 0)] {
+        let boton = boton_de(&e, codigo, opcion);
+        let wamid = format!("wamid.{codigo}");
+        assert_eq!(
+            tocar(&s, &wamid, boton.clone()).await,
+            ResultadoAsamblea::Atendido { respuestas: 1 }
+        );
+        esperado.push((e.bienes[i], a[i]));
+        assert_eq!(quien_voto(&e, &p), esperado, "votó {codigo}");
+        // Reintento de Meta, aun si no alcanzó a marcarse como procesado.
+        assert_eq!(
+            tocar(&s, &wamid, boton.clone()).await,
+            ResultadoAsamblea::Repetido
+        );
+        sesiones.0.lock().expect("mutex").clear();
+        assert_eq!(
+            tocar(&s, &wamid, boton).await,
+            ResultadoAsamblea::Atendido { respuestas: 0 }
+        );
+        assert_eq!(quien_voto(&e, &p), esperado, "el reintento no duplica");
+    }
+    // Cada inmueble quedó con la opción de su propio botón.
+    let votos = e.unidad.datos().asambleas.votos;
+    let del_no = votos
+        .iter()
+        .filter(|v| v.opcion_id == p.pregunta.opciones[1].id)
+        .count();
+    assert_eq!((votos.len(), del_no), (3, 1));
+}
+
+#[tokio::test]
+async fn con_celular_compartido_el_texto_libre_vota_por_el_unico_pendiente() {
+    let e = entorno();
+    let (sesiones, reloj) = (Sesiones::default(), reloj());
+    let sin_directorio = Directorio(Vec::new());
+    let mut s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &sin_directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let (r, a) = instalada_con_celular_compartido(&e, &s, 3).await;
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    let directorio = Directorio(
+        a.iter()
+            .map(|asistente| AsistenciaTelefono {
+                tenant_id: e.ctx.tenant_id,
+                copropiedad: "PH".into(),
+                reunion_id: r.id,
+                titulo: r.titulo.clone(),
+                asistente_id: *asistente,
+                linea: Some("PNID".into()),
+                confirmado: true,
+            })
+            .collect(),
+    );
+    s.directorio = &directorio;
+    for i in [0, 1] {
+        emitir_voto(
+            &e.unidad,
+            &reloj,
+            &e.ctx,
+            voto(&r, &p, a[i], 0, &format!("web-{i}")),
+        )
+        .await
+        .expect("vota por la web");
+    }
+    let si = ContenidoEntrante::Texto {
+        cuerpo: "sí".into(),
+    };
+    atender_mensaje_asamblea(&s, &entrante(&telefono(0), "wamid.si", si))
+        .await
+        .expect("vota");
+    assert_eq!(
+        quien_voto(&e, &p),
+        vec![
+            (e.bienes[0], a[0]),
+            (e.bienes[1], a[1]),
+            (e.bienes[2], a[2])
+        ]
+    );
+}
+
+/// Botón con el formato anterior, sin asistente (los que ya estaban en los chats).
+fn boton_anterior(e: &Entorno, p: &PreguntaGuardada, opcion: usize) -> String {
+    format!(
+        "vt:{}:{}:{}",
+        e.ctx.tenant_id, p.pregunta.id, p.pregunta.opciones[opcion].id
+    )
+}
+
+#[tokio::test]
+async fn el_boton_no_vota_por_un_asistente_de_otro_telefono_ni_de_otra_reunion() {
+    let e = entorno();
+    let (sesiones, directorio, reloj) = (Sesiones::default(), Directorio(Vec::new()), reloj());
+    let s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let (r, _) = instalada_con_celular_compartido(&e, &s, 2).await;
+    // Presente en la misma reunión, con su propio teléfono.
+    let ajeno = registrar(&e, &r, 3, &[])
+        .await
+        .expect("registra")
+        .asistente
+        .id;
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    // El mismo teléfono, en otra reunión de la copropiedad.
+    let otra = en_registro(&e, ConfiguracionReunion::default()).await;
+    let de_otra = registrar(&e, &otra, 0, &[])
+        .await
+        .expect("registra")
+        .asistente
+        .id;
+
+    for (wamid, asistente) in [("wamid.ajeno", ajeno), ("wamid.otra", de_otra)] {
+        let id = id_voto(
+            e.ctx.tenant_id,
+            p.pregunta.id,
+            p.pregunta.opciones[0].id,
+            asistente,
+        );
+        tocar(&s, wamid, id).await;
+        assert_eq!(quien_voto(&e, &p), vec![], "{wamid} no vota");
+        assert!(
+            textos_outbox(&e)
+                .last()
+                .is_some_and(|t| t.starts_with("Este número no está registrado"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn el_boton_anterior_vota_si_el_telefono_es_de_un_solo_asistente() {
+    let e = entorno();
+    let (sesiones, directorio, reloj) = (Sesiones::default(), Directorio(Vec::new()), reloj());
+    let s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let (r, a) = instalada_con(&e, ConfiguracionReunion::default()).await;
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    tocar(&s, "wamid.anterior", boton_anterior(&e, &p, 0)).await;
+    let votaron = quien_voto(&e, &p);
+    assert_eq!(votaron.len(), 3);
+    assert!(votaron.iter().all(|(_, asistente)| *asistente == a));
+}
+
+#[tokio::test]
+async fn el_boton_anterior_con_celular_compartido_no_vota_y_reenvia_solo_lo_pendiente() {
+    let e = entorno();
+    let (sesiones, directorio, reloj) = (Sesiones::default(), Directorio(Vec::new()), reloj());
+    let s = ServiciosAsamblea {
+        unidad: &e.unidad,
+        directorio: &directorio,
+        sesiones: &sesiones,
+        reloj: &reloj,
+    };
+    let (r, a) = instalada_con_celular_compartido(&e, &s, 4).await;
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    let anterior = boton_anterior(&e, &p, 0);
+    // El primero ya votó y el cuarto se retiró: faltan el segundo y el tercero.
+    tocar(&s, "wamid.0", boton_de(&e, "T1-101", 0)).await;
+    registrar_salida(
+        &e.unidad,
+        &reloj,
+        &e.ctx,
+        r.id,
+        a[3],
+        MotivoSalida::SeRetiro,
+        None,
+    )
+    .await
+    .expect("sale");
+    let antes = preguntas_enviadas(&e).len();
+    assert_eq!(
+        tocar(&s, "wamid.ambiguo", anterior.clone()).await,
+        ResultadoAsamblea::Atendido { respuestas: 2 }
+    );
+    assert_eq!(quien_voto(&e, &p), vec![(e.bienes[0], a[0])], "no votó");
+    let reenviadas = preguntas_enviadas(&e).split_off(antes);
+    assert_eq!(reenviadas.len(), 2);
+    assert!(reenviadas[0].0.ends_with("Vota por: T1-201"));
+    assert!(reenviadas[1].0.ends_with("Vota por: T1-301"));
+
+    // Los botones nuevos sí votan, cada uno por su inmueble.
+    tocar(&s, "wamid.2", boton_de(&e, "T1-301", 0)).await;
+    tocar(&s, "wamid.1", boton_de(&e, "T1-201", 0)).await;
+    let votaron = quien_voto(&e, &p);
+    assert_eq!(votaron[1..], [(e.bienes[2], a[2]), (e.bienes[1], a[1])]);
+
+    // Con todos los presentes ya votados solo se avisa.
+    let antes = preguntas_enviadas(&e).len();
+    tocar(&s, "wamid.tarde", anterior.clone()).await;
+    assert_eq!(preguntas_enviadas(&e).len(), antes);
+    assert_eq!(quien_voto(&e, &p).len(), 3);
+    assert!(
+        textos_outbox(&e)
+            .last()
+            .is_some_and(|t| t.contains("ya votaron"))
+    );
+
+    // Cerrada la pregunta, no se reenvía nada.
+    cerrar_pregunta(&e.unidad, &reloj, &e.ctx, r.id, p.pregunta.id)
+        .await
+        .expect("cierra");
+    tocar(&s, "wamid.cerrada", anterior).await;
+    assert_eq!(preguntas_enviadas(&e).len(), antes);
+    assert!(
+        textos_outbox(&e)
+            .last()
+            .is_some_and(|t| t.contains("ya cerró"))
     );
 }
 
