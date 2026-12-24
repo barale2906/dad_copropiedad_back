@@ -66,6 +66,8 @@ pub enum CodigoError {
     ConflictoEstado,
     /// 409 · El bien privado ya votó en esta pregunta.
     YaVoto,
+    /// 409 · El celular ya es de otro asistente de la asamblea: agréguele el inmueble a él.
+    TelefonoEnUso,
     /// 403 · La persona no está inscrita como representante del bien privado en la reunión.
     NoInscrito,
     /// 403 · El enlace de descarga tiene una firma inválida o ya venció: hay que pedir otro.
@@ -203,6 +205,7 @@ impl ApiError {
                 (StatusCode::NOT_FOUND, C::NoEncontrado)
             }
             Self::App(AppError::BienPrivadoYaVoto) => (StatusCode::CONFLICT, C::YaVoto),
+            Self::App(AppError::TelefonoEnUso(_)) => (StatusCode::CONFLICT, C::TelefonoEnUso),
             Self::App(AppError::NoInscrito) => (StatusCode::FORBIDDEN, C::NoInscrito),
             Self::EnlaceInvalido => (StatusCode::FORBIDDEN, C::EnlaceInvalido),
             Self::App(AppError::NoAutenticado) => (StatusCode::UNAUTHORIZED, C::NoAutenticado),

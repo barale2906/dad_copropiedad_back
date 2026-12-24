@@ -46,6 +46,13 @@ pub enum AppError {
     #[error("{0}")]
     Conflicto(String),
 
+    /// El celular ya es de otro asistente de la reunión: la mesa le agrega el bien a ese asistente
+    /// (con poder) o registra otro número. Lleva el nombre y los bienes de quien lo tiene.
+    #[error(
+        "el celular ya está registrado en esta asamblea con {0}: agréguele este inmueble con un poder o use otro celular"
+    )]
+    TelefonoEnUso(String),
+
     /// La copropiedad no tiene contratado el módulo.
     #[error("el módulo `{0}` no está habilitado para esta copropiedad")]
     ModuloNoHabilitado(Modulo),

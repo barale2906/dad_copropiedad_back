@@ -2,10 +2,15 @@
 //! la copropiedad).
 //!
 //! Reglas que impiden mezclar votos entre asambleas simultáneas (plan 06 §3):
-//! 1. Cada botón o fila lleva la copropiedad, la pregunta y la opción en su id
-//!    (`vt:{tenant}:{pregunta}:{opcion}`): el voto se aplica a **esa** pregunta, nunca a «la que
-//!    esté activa». Un toque tardío sobre una pregunta cerrada recibe «la votación ya cerró».
-//! 2. Antes de registrar se verifica que el teléfono sea de un asistente de esa reunión.
+//! 1. Cada botón o fila lleva la copropiedad, la pregunta, la opción y el asistente en su id
+//!    (`vt:{tenant}:{pregunta}:{opcion}:{asistente}`): el voto se aplica a **esa** pregunta,
+//!    nunca a «la que esté activa», y a **ese** asistente, porque varios de una misma reunión
+//!    pueden compartir teléfono. Un toque tardío sobre una pregunta cerrada recibe «la votación
+//!    ya cerró».
+//! 2. Antes de registrar se verifica que el asistente sea de esa reunión y que el teléfono del
+//!    mensaje sea el suyo. Los botones enviados antes de llevar el asistente
+//!    (`vt:{tenant}:{pregunta}:{opcion}`) solo votan si el teléfono es de un único asistente de
+//!    la reunión; si es de varios, se reenvía la pregunta a los que faltan.
 //! 3. El texto libre («sí», «1», «1,3») solo vale si el teléfono tiene **exactamente una**
 //!    pregunta abierta pendiente en todas sus asambleas; si no, se le reenvían las preguntas.
 //! 4. Todo dentro del tenant (RLS); el cruce de copropiedades solo por funciones
@@ -23,7 +28,9 @@ use uuid::Uuid;
 use super::{
     TxAsambleas, corto,
     registro::enviar_abiertas,
-    votaciones::{ResultadoVoto, SolicitudVoto, Votante, emitir_en},
+    votaciones::{
+        ResultadoVoto, SolicitudVoto, Votante, emitir_en, enviar_pregunta, sin_bienes_habilitados,
+    },
 };
 use crate::{
     AppError, AppResult, Contexto,
@@ -47,9 +54,15 @@ pub fn payload_confirmar(tenant: TenantId, asistente: AsistenteId) -> String {
     format!("{PREFIJO_CONFIRMAR}{tenant}:{asistente}")
 }
 
-/// Id de la fila o botón de una opción.
-pub fn id_voto(tenant: TenantId, pregunta: PreguntaId, opcion: OpcionId) -> String {
-    format!("{PREFIJO_VOTO}{tenant}:{pregunta}:{opcion}")
+/// Id de la fila o botón de una opción, para el asistente al que se le envía. Debe caber en 200
+/// caracteres: el cliente de WhatsApp recorta a ese largo los ids de las filas de lista.
+pub fn id_voto(
+    tenant: TenantId,
+    pregunta: PreguntaId,
+    opcion: OpcionId,
+    asistente: AsistenteId,
+) -> String {
+    format!("{PREFIJO_VOTO}{tenant}:{pregunta}:{opcion}:{asistente}")
 }
 
 fn uuids(resto: &str, n: usize) -> Option<Vec<Uuid>> {
@@ -59,13 +72,16 @@ fn uuids(resto: &str, n: usize) -> Option<Vec<Uuid>> {
         .flatten()
 }
 
-/// Interpreta un id de voto.
-pub fn leer_id_voto(id: &str) -> Option<(TenantId, PreguntaId, OpcionId)> {
-    let u = uuids(id.strip_prefix(PREFIJO_VOTO)?, 3)?;
+/// Interpreta un id de voto. El asistente es `None` en los botones con el formato anterior
+/// (`vt:{tenant}:{pregunta}:{opcion}`), que siguen en los chats ya enviados.
+pub fn leer_id_voto(id: &str) -> Option<(TenantId, PreguntaId, OpcionId, Option<AsistenteId>)> {
+    let resto = id.strip_prefix(PREFIJO_VOTO)?;
+    let u = uuids(resto, 4).or_else(|| uuids(resto, 3))?;
     Some((
         TenantId::from_uuid(u[0]),
         PreguntaId::from_uuid(u[1]),
         OpcionId::from_uuid(u[2]),
+        u.get(3).copied().map(AsistenteId::from_uuid),
     ))
 }
 
@@ -75,7 +91,8 @@ pub fn leer_payload_confirmar(id: &str) -> Option<(TenantId, AsistenteId)> {
     Some((TenantId::from_uuid(u[0]), AsistenteId::from_uuid(u[1])))
 }
 
-fn codigos(a: &Asistente) -> String {
+/// Bienes del asistente en una línea: el código del primero y cuántos más tiene.
+pub(crate) fn codigos(a: &Asistente) -> String {
     match a.bienes.as_slice() {
         [] => "sin bienes".into(),
         [uno] => uno.codigo.clone(),
@@ -111,7 +128,7 @@ pub fn mensaje_pregunta(
         .map(|o| {
             let titulo = format!("{}. {}", o.orden, o.texto);
             let e = Eleccion::new(
-                id_voto(tenant, pregunta.id, o.id),
+                id_voto(tenant, pregunta.id, o.id, a.id),
                 corto(&titulo, if lista { 24 } else { 20 }),
             );
             if lista && titulo.chars().count() > 24 {
@@ -197,8 +214,8 @@ where
 {
     let respuesta = match &m.contenido {
         ContenidoEntrante::Respuesta { id, .. } => {
-            if let Some(voto) = leer_id_voto(id) {
-                Some(voto).map(|v| Accion::Votar(v.0, v.1, vec![v.2]))
+            if let Some((tenant, pregunta, opcion, asistente)) = leer_id_voto(id) {
+                Some(Accion::Votar(tenant, pregunta, vec![opcion], asistente))
             } else {
                 leer_payload_confirmar(id).map(|(t, a)| Accion::Confirmar(t, a))
             }
@@ -219,8 +236,8 @@ where
         return Ok(ResultadoAsamblea::Repetido);
     }
     let respuestas = match accion {
-        Accion::Votar(tenant, pregunta, opciones) => {
-            votar(s, m, tenant, pregunta, opciones).await?
+        Accion::Votar(tenant, pregunta, opciones, asistente) => {
+            votar(s, m, tenant, pregunta, opciones, asistente).await?
         }
         Accion::Confirmar(tenant, asistente) => confirmar(s, m, tenant, asistente).await?,
         Accion::Texto(asistencias) => texto_libre(s, m, &asistencias).await?,
@@ -230,8 +247,8 @@ where
 }
 
 /// Reenvía las preguntas abiertas que el teléfono aún no ha votado en todas sus asambleas (la
-/// opción «Votar» del chat). Solo para asistentes presentes; cada pregunta conserva su id
-/// `vt:{tenant}:{pregunta}:{opcion}`. El mensaje del residente abre la ventana de 24 h, así que
+/// opción «Votar» del chat). Solo para asistentes presentes; cada botón lleva su pregunta y su
+/// asistente ([`id_voto`]). El mensaje del residente abre la ventana de 24 h, así que
 /// su teléfono y su línea quedan como medio de la asamblea. Devuelve cuántas se enviaron.
 ///
 /// # Errors
@@ -268,7 +285,7 @@ where
 }
 
 enum Accion {
-    Votar(TenantId, PreguntaId, Vec<OpcionId>),
+    Votar(TenantId, PreguntaId, Vec<OpcionId>, Option<AsistenteId>),
     Confirmar(TenantId, AsistenteId),
     Texto(Vec<AsistenciaTelefono>),
 }
@@ -340,12 +357,53 @@ async fn marcar_ventana<T: TxAsambleas>(
     Ok(())
 }
 
+/// Reenvía la pregunta, con botones que llevan el asistente, a los presentes de `asistentes`
+/// que aún pueden votarla. Es la respuesta a un botón del formato anterior tocado desde un
+/// teléfono compartido: no dice por cuál de ellos es el voto. Devuelve cuántas envió.
+async fn reenviar_a_los_que_faltan<T: TxAsambleas>(
+    tx: &mut T,
+    ctx: &Contexto,
+    m: &MensajeEntrante,
+    ahora: chrono::DateTime<chrono::Utc>,
+    p: &PreguntaGuardada,
+    asistentes: &[Asistente],
+) -> AppResult<usize> {
+    let r = super::reunion_de(tx, p.pregunta.reunion_id).await?;
+    r.estado.exigir_instalada()?;
+    p.pregunta.para_votar()?;
+    let mut enviadas = 0;
+    let mut motivo = AppError::NoInscrito;
+    for a in asistentes.iter().filter(|a| a.presente) {
+        marcar_ventana(tx, a, m, ahora).await?;
+        let bienes: Vec<_> = a.bienes.iter().map(|b| b.bien_privado_id).collect();
+        if !tx
+            .pendientes_de_voto(p.pregunta.id, &bienes)
+            .await?
+            .is_empty()
+        {
+            enviadas += usize::from(enviar_pregunta(tx, ctx, &r, p, a.id).await?);
+        } else if tx.asistente_voto(p.pregunta.id, a.id).await? {
+            motivo = AppError::BienPrivadoYaVoto;
+        } else if matches!(motivo, AppError::NoInscrito) {
+            motivo = sin_bienes_habilitados();
+        }
+    }
+    if enviadas == 0 {
+        return Err(motivo);
+    }
+    Ok(enviadas)
+}
+
+/// Registra el voto de un asistente del teléfono. `asistente` es el del botón o el de la única
+/// pregunta pendiente; `None` = botón del formato anterior, que solo vota si el teléfono es de un
+/// único asistente de la reunión. Nunca elige entre varios.
 async fn votar<U, D, S, R>(
     s: &ServiciosAsamblea<'_, U, D, S, R>,
     m: &MensajeEntrante,
     tenant: TenantId,
     pregunta: PreguntaId,
     opciones: Vec<OpcionId>,
+    asistente: Option<AsistenteId>,
 ) -> AppResult<usize>
 where
     U: UnidadDeTrabajo,
@@ -361,13 +419,21 @@ where
             .await?
             .ok_or(AppError::NoEncontrado("pregunta"))?;
         reunion = Some(p.pregunta.reunion_id);
-        let a = tx
-            .asistentes_por_telefono(&m.telefono)
-            .await?
-            .into_iter()
-            .find(|a| a.reunion_id == p.pregunta.reunion_id)
-            .ok_or(AppError::NoInscrito)?;
-        marcar_ventana(&mut tx, &a, m, s.reloj.ahora()).await?;
+        let mut del_telefono = tx.asistentes_por_telefono(&m.telefono).await?;
+        del_telefono.retain(|a| {
+            a.reunion_id == p.pregunta.reunion_id && asistente.is_none_or(|id| a.id == id)
+        });
+        let a = match del_telefono.as_slice() {
+            [] => return Err(AppError::NoInscrito),
+            [unico] => unico,
+            varios => {
+                let n = reenviar_a_los_que_faltan(&mut tx, &ctx, m, s.reloj.ahora(), &p, varios)
+                    .await?;
+                tx.confirmar().await?;
+                return Ok(n);
+            }
+        };
+        marcar_ventana(&mut tx, a, m, s.reloj.ahora()).await?;
         let clave = ClaveIdempotencia::new(m.wamid.clone())?;
         let r = emitir_en(
             &mut tx,
@@ -386,11 +452,11 @@ where
         )
         .await?;
         tx.confirmar().await?;
-        Ok::<_, AppError>(r)
+        Ok(usize::from(r.registrado))
     }
     .await;
     match resultado {
-        Ok(r) => Ok(usize::from(r.registrado)),
+        Ok(n) => Ok(n),
         Err(AppError::Infraestructura(e)) => Err(AppError::Infraestructura(e)),
         Err(e) => responder(s.unidad, &ctx, reunion, m, vec![texto(mensaje_error(&e))]).await,
     }
@@ -550,7 +616,15 @@ where
     if let ([unica], Some(t)) = (pendientes.as_slice(), cuerpo.as_deref())
         && let Some(opciones) = opciones_de_texto(&unica.pregunta, t)
     {
-        return votar(s, m, unica.tenant, unica.pregunta.pregunta.id, opciones).await;
+        return votar(
+            s,
+            m,
+            unica.tenant,
+            unica.pregunta.pregunta.id,
+            opciones,
+            Some(unica.asistente.id),
+        )
+        .await;
     }
 
     if pendientes.is_empty() {
@@ -578,7 +652,7 @@ where
     }
 
     // Varias pendientes (o texto que no se entendió): se reenvían como mensajes interactivos;
-    // cada botón lleva su pregunta.
+    // cada botón lleva su pregunta y su asistente.
     let mut n = 0;
     for p in &pendientes {
         let contenido = mensaje_pregunta(p.tenant, &p.reunion.titulo, &p.pregunta, &p.asistente);
@@ -601,12 +675,16 @@ mod tests {
     #[test]
     fn ids_de_voto_ida_y_vuelta() {
         let (t, p, o) = (TenantId::nuevo(), PreguntaId::nuevo(), OpcionId::nuevo());
-        let id = id_voto(t, p, o);
-        assert!(id.len() <= 256, "Meta admite ids de hasta 256 caracteres");
-        assert_eq!(leer_id_voto(&id), Some((t, p, o)));
+        let a = AsistenteId::nuevo();
+        let id = id_voto(t, p, o, a);
+        assert!(id.len() <= 200, "el cliente recorta a 200 las filas");
+        assert_eq!(leer_id_voto(&id), Some((t, p, o, Some(a))));
+        let anterior = format!("vt:{t}:{p}:{o}");
+        assert_eq!(leer_id_voto(&anterior), Some((t, p, o, None)));
+        assert_eq!(leer_id_voto(&format!("{id}:{a}")), None, "sobran partes");
+        assert_eq!(leer_id_voto(&format!("{anterior}:x")), None);
         assert_eq!(leer_id_voto("vt:x:y:z"), None);
         assert_eq!(leer_id_voto("v:0"), None, "no se confunde con el chat");
-        let a = AsistenteId::nuevo();
         assert_eq!(
             leer_payload_confirmar(&payload_confirmar(t, a)),
             Some((t, a))

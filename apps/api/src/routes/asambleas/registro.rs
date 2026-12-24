@@ -215,7 +215,7 @@ pub struct ReingresoPeticion {
     request_body = RegistroAsistentePeticion,
     responses(
         (status = CREATED, description = "Asistente registrado", body = RegistroRespuesta),
-        (status = CONFLICT, description = "Bien en otro asistente, cargo prohibido, máximo de poderes, o registro cerrado sin autorizar el ingreso tardío o con una persona que ya es asistente (`conflicto`)", body = ErrorRespuesta),
+        (status = CONFLICT, description = "Bien en otro asistente, cargo prohibido, máximo de poderes, o registro cerrado sin autorizar el ingreso tardío o con una persona que ya es asistente (`conflicto`); el celular ya es de otro asistente: agréguele el bien con `POST …/poderes` (`telefono_en_uso`)", body = ErrorRespuesta),
         (status = UNPROCESSABLE_ENTITY, description = "Sin bienes, teléfono inválido, falta el soporte o la autorización no dice quién autoriza (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizacion_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
@@ -422,6 +422,7 @@ pub struct ConfirmacionPeticion {
     request_body = ConfirmacionPeticion,
     responses(
         (status = OK, description = "Confirmación encolada", body = AsistenteRespuesta),
+        (status = CONFLICT, description = "El número nuevo ya es de otro asistente (`telefono_en_uso`)", body = ErrorRespuesta),
         (status = UNPROCESSABLE_ENTITY, description = "Sin teléfono o sin líneas activas (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )

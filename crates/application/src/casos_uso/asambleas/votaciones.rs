@@ -740,6 +740,11 @@ where
     Ok(resultado)
 }
 
+/// Error de quien está presente pero no tiene bienes habilitados en la pregunta.
+pub(crate) fn sin_bienes_habilitados() -> AppError {
+    AppError::Conflicto("sus bienes privados no están habilitados para votar esta pregunta".into())
+}
+
 pub(crate) async fn emitir_en<T: TxAsambleas>(
     tx: &mut T,
     reloj: &impl Reloj,
@@ -780,9 +785,7 @@ pub(crate) async fn emitir_en<T: TxAsambleas>(
         return Err(if tx.asistente_voto(p.pregunta.id, asistente.id).await? {
             AppError::BienPrivadoYaVoto
         } else {
-            AppError::Conflicto(
-                "sus bienes privados no están habilitados para votar esta pregunta".into(),
-            )
+            sin_bienes_habilitados()
         });
     }
     let bienes: Vec<BienRepresentado> = pendientes
