@@ -5,11 +5,13 @@
 //! `..`, de modo que un campo nuevo en el dominio no compila hasta que se refleje aquí (y en el
 //! contrato). Los decimales viajan como texto.
 
-use application::puertos::actas::{AsistenteActa, DatosActa, PreguntaActa, QuorumActa, VotoActa};
+use application::puertos::actas::{
+    AsistenteActa, AutorizacionActa, DatosActa, PreguntaActa, QuorumActa, VotoActa,
+};
 use domain::{
     BaseComputo, Escrutinio,
     eleccion::{CuposPlancha, Reparto},
-    resultados::{Conteo, Decision, ResultadoOpcion},
+    resultados::{Abstencion, Conteo, Decision, ResultadoOpcion},
 };
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -184,6 +186,34 @@ impl From<Decision> for DecisionDto {
     }
 }
 
+/// Abstención: habilitados que no votaron por ninguna opción.
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = Abstencion)]
+pub struct AbstencionDto {
+    pub conteo: ConteoDto,
+    /// Porcentaje sobre lo habilitado, por coeficiente (4 decimales).
+    #[schema(value_type = String, example = "15.0000")]
+    pub porcentaje_coeficiente: Decimal,
+    /// Porcentaje sobre lo habilitado, por unidades (4 decimales).
+    #[schema(value_type = String, example = "12.5000")]
+    pub porcentaje_unidades: Decimal,
+}
+
+impl From<Abstencion> for AbstencionDto {
+    fn from(a: Abstencion) -> Self {
+        let Abstencion {
+            conteo,
+            porcentaje_coeficiente,
+            porcentaje_unidades,
+        } = a;
+        Self {
+            conteo: conteo.into(),
+            porcentaje_coeficiente,
+            porcentaje_unidades,
+        }
+    }
+}
+
 /// Escrutinio de una pregunta: totales por coeficiente **y** por unidades (decide
 /// `base_computo`) y la decisión según su regla.
 #[derive(Debug, Serialize, ToSchema)]
@@ -202,6 +232,9 @@ pub struct EscrutinioDto {
     pub votantes: ConteoDto,
     /// Habilitados que no votaron.
     pub sin_votar: ConteoDto,
+    /// Lo habilitado menos lo que votó por alguna opción. Definitiva al cerrar la pregunta; con
+    /// ella abierta es lo que falta por votar.
+    pub abstencion: AbstencionDto,
     pub opciones: Vec<ResultadoOpcionDto>,
     pub decision: DecisionDto,
     /// La pregunta decide por unidades: la ley exige coeficientes (art. 45; riesgo de
@@ -218,6 +251,7 @@ impl From<Escrutinio> for EscrutinioDto {
             total,
             votantes,
             sin_votar,
+            abstencion,
             opciones,
             decision,
             advertencia_unidades,
@@ -229,6 +263,7 @@ impl From<Escrutinio> for EscrutinioDto {
             total: total.into(),
             votantes: votantes.into(),
             sin_votar: sin_votar.into(),
+            abstencion: abstencion.into(),
             opciones: opciones.into_iter().map(Into::into).collect(),
             decision: decision.into(),
             advertencia_unidades,
@@ -311,6 +346,37 @@ impl From<AsistenteActa> for AsistenteActaDto {
             poderes,
             entrada,
             salidas,
+        }
+    }
+}
+
+/// Quién autorizó reabrir el registro o el ingreso de un asistente tardío.
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = AutorizacionActa)]
+pub struct AutorizacionActaDto {
+    /// Hora ya formateada.
+    pub hora: String,
+    /// `Reapertura del registro` o `Ingreso tardío de <asistente>`.
+    #[schema(example = "Reapertura del registro")]
+    pub motivo: String,
+    /// Dato personal: nombre (y cargo) de quien autorizó.
+    pub autorizado_por: String,
+    pub comentario: Option<String>,
+}
+
+impl From<AutorizacionActa> for AutorizacionActaDto {
+    fn from(a: AutorizacionActa) -> Self {
+        let AutorizacionActa {
+            hora,
+            motivo,
+            autorizado_por,
+            comentario,
+        } = a;
+        Self {
+            hora,
+            motivo,
+            autorizado_por,
+            comentario,
         }
     }
 }
@@ -422,6 +488,8 @@ pub struct DatosActaRespuesta {
     pub orden_del_dia: Vec<String>,
     pub quorum: Vec<QuorumActaDto>,
     pub asistentes: Vec<AsistenteActaDto>,
+    /// Reaperturas del registro e ingresos tardíos, en orden cronológico.
+    pub autorizaciones: Vec<AutorizacionActaDto>,
     /// Códigos de los bienes en mora.
     pub morosos: Vec<String>,
     pub efecto_mora: String,
@@ -448,6 +516,7 @@ impl From<DatosActa> for DatosActaRespuesta {
             orden_del_dia,
             quorum,
             asistentes,
+            autorizaciones,
             morosos,
             efecto_mora,
             preguntas,
@@ -468,6 +537,7 @@ impl From<DatosActa> for DatosActaRespuesta {
             orden_del_dia,
             quorum: quorum.into_iter().map(Into::into).collect(),
             asistentes: asistentes.into_iter().map(Into::into).collect(),
+            autorizaciones: autorizaciones.into_iter().map(Into::into).collect(),
             morosos,
             efecto_mora,
             preguntas: preguntas.into_iter().map(Into::into).collect(),
@@ -492,6 +562,7 @@ mod tests {
             total: Conteo::new(Decimal::ONE, 10),
             votantes: conteo,
             sin_votar: Conteo::default(),
+            abstencion: Abstencion::default(),
             opciones: vec![],
             decision,
             advertencia_unidades: false,

@@ -11,12 +11,13 @@ use std::future::Future;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    ArchivoId, AsistenteId, AutorregistroId, BaseComputo, BienPrivadoId, CalidadRepresentacion,
-    Canal, CodigoRotulo, Coeficiente, Conteo, Convocatoria, CuentaId, EfectoMora, Escrutinio,
-    EstadoActa, EstadoAutorregistro, EstadoCodigo, EstadoPoder, EstadoPunto, EstadoReunion,
-    MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId, PersonaId, PoderId,
-    PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReunionId, TenantId,
-    TipoDocumentoReunion, TipoReunion, VideoReunionId, VotoEmitido, VotosOpcion,
+    ArchivoId, AsistenteId, AutorizacionRegistro, AutorizacionRegistroId, AutorregistroId,
+    BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal, CodigoRotulo, Coeficiente, Conteo,
+    Convocatoria, CuentaId, EfectoMora, Escrutinio, EstadoActa, EstadoAutorregistro, EstadoCodigo,
+    EstadoPoder, EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum,
+    MotivoSalida, OpcionId, PersonaId, PoderId, PreguntaId, PresenciaId, PuntoOrdenId,
+    QuorumReunion, ReunionId, TenantId, TipoDocumentoReunion, TipoReunion, VideoReunionId,
+    VotoEmitido, VotosOpcion,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -212,14 +213,30 @@ pub struct Asistente {
     pub ultima_actividad_en: DateTime<Utc>,
     /// Cuándo se registró con el registro ya cerrado (asistente tardío); `None` = no lo es.
     pub tardio_en: Option<DateTime<Utc>>,
-    /// Cuenta con `asambleas.conducir` que aprobó el registro tardío.
-    pub tardio_aprobado_por: Option<CuentaId>,
-    /// Nombre de esa cuenta, para mostrarlo en la mesa y en el acta.
-    pub tardio_aprobado_por_nombre: Option<String>,
+    /// Cuenta con `asambleas.conducir` que registró el ingreso tardío (opera la mesa, no autoriza).
+    pub tardio_registrado_por: Option<CuentaId>,
+    /// Nombre de quien autorizó el ingreso tardío. En los anteriores a pedir ese nombre, el de la
+    /// cuenta que lo registró.
+    pub tardio_autorizado_por: Option<String>,
+    /// Comentario de esa autorización.
+    pub tardio_comentario: Option<String>,
     /// Tiene una presencia abierta.
     pub presente: bool,
     pub rotulo: Option<CodigoRotulo>,
     pub bienes: Vec<BienDeAsistente>,
+}
+
+/// Autorización ya registrada: reabrir el registro o dejar entrar a un tardío.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorizacionGuardada {
+    pub id: AutorizacionRegistroId,
+    pub reunion_id: ReunionId,
+    /// A quién se dejó entrar; `None` = se reabrió el registro para todos.
+    pub asistente_id: Option<AsistenteId>,
+    pub autorizacion: AutorizacionRegistro,
+    /// Cuenta que operó la mesa (ejecuta, no autoriza).
+    pub registrada_por: Option<CuentaId>,
+    pub registrada_en: DateTime<Utc>,
 }
 
 /// Asistente nuevo.
@@ -712,13 +729,25 @@ pub trait RepositorioAsambleas: Send {
         telefono: &str,
     ) -> impl Future<Output = AppResult<Vec<Asistente>>> + Send;
 
-    /// Marca al asistente como tardío (se registró con el registro cerrado) y anota quién lo
-    /// aprobó. Si ya era tardío no cambia nada.
+    /// Guarda una autorización (historial de solo inserción).
+    fn guardar_autorizacion_registro(
+        &mut self,
+        a: &AutorizacionGuardada,
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Autorizaciones de la reunión, la más reciente primero.
+    fn autorizaciones_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> impl Future<Output = AppResult<Vec<AutorizacionGuardada>>> + Send;
+
+    /// Marca al asistente como tardío (se registró con el registro cerrado) y anota la cuenta que
+    /// lo registró. Si ya era tardío no cambia nada.
     fn marcar_asistente_tardio(
         &mut self,
         id: AsistenteId,
         en: DateTime<Utc>,
-        aprobado_por: Option<CuentaId>,
+        registrado_por: Option<CuentaId>,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     /// Teléfono, línea y confirmación de WhatsApp del asistente.

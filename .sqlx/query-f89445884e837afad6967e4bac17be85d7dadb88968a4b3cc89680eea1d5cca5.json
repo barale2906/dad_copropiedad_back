@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, asistente_id, autorizado_por, comentario, registrada_por, registrada_en\n             FROM autorizaciones_registro WHERE reunion_id = $1\n             ORDER BY registrada_en DESC, id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "asistente_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "asistente_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "autorizado_por",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "autorizado_por"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "comentario",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "comentario"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "registrada_por",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "registrada_por"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "registrada_en",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "autorizaciones_registro",
+            "name": "registrada_en"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f89445884e837afad6967e4bac17be85d7dadb88968a4b3cc89680eea1d5cca5"
+}

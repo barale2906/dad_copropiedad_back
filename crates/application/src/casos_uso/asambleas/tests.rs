@@ -206,7 +206,7 @@ fn registro(
         rotulo: None,
         enviar_confirmacion: true,
         metodo: MetodoRegistro::Mesa,
-        autorizar_tardio: false,
+        autorizacion_tardio: None,
     }
 }
 
@@ -241,7 +241,6 @@ fn si_no() -> DefinicionPregunta {
         cupos: None,
         cargo: None,
         opciones: Vec::new(),
-        con_abstencion: true,
         punto_id: None,
         temporizador_segundos: None,
     }
@@ -637,7 +636,6 @@ async fn la_mesa_lista_primero_al_ultimo_que_se_registro_o_sumo_un_bien() {
             soporte_archivo_id: None,
             soporte_aparte: false,
         },
-        false,
     )
     .await
     .expect("suma un bien");
@@ -741,6 +739,38 @@ async fn reintento_con_la_misma_clave_devuelve_el_original_y_otra_clave_ya_voto(
 }
 
 #[tokio::test]
+async fn al_cerrar_la_abstencion_son_los_asistentes_que_no_votaron() {
+    let e = entorno();
+    let r = en_registro(&e, ConfiguracionReunion::default()).await;
+    let vota = registrar(&e, &r, 0, &[]).await.expect("registra");
+    registrar(&e, &r, 1, &[]).await.expect("registra");
+    registrar(&e, &r, 2, &[]).await.expect("registra");
+    let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
+        .await
+        .expect("instala");
+    let p = pregunta_abierta(&e, &r, si_no()).await;
+    assert_eq!(p.pregunta.opciones.len(), 2, "solo «Sí» y «No»");
+    emitir_voto(
+        &e.unidad,
+        &reloj(),
+        &e.ctx,
+        voto(&r, &p, vota.asistente.id, 0, "k"),
+    )
+    .await
+    .expect("vota");
+    let cerrada = cerrar_pregunta(&e.unidad, &reloj(), &e.ctx, r.id, p.pregunta.id)
+        .await
+        .expect("cierra");
+    let resultado = cerrada.resultado.expect("escrutinio");
+    assert_eq!(resultado.opciones[0].votos.unidades, 1);
+    assert_eq!(resultado.abstencion.conteo.unidades, 2);
+    assert_eq!(
+        resultado.abstencion.conteo.coeficiente,
+        resultado.habilitados.coeficiente - resultado.votantes.coeficiente
+    );
+}
+
+#[tokio::test]
 async fn moroso_sin_voto_cuenta_para_el_quorum_pero_no_vota() {
     let e = entorno();
     let config = ConfiguracionReunion {
@@ -829,7 +859,7 @@ async fn retiro_saca_del_quorum_y_de_las_preguntas_siguientes_y_reingreso_habili
         "su rótulo o enlace ya no vota"
     );
 
-    registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, otro, false)
+    registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, otro, None)
         .await
         .expect("reingresa");
     let res = emitir_voto(&e.unidad, &reloj(), &e.ctx, voto(&r, &p, otro, 1, "y"))
@@ -1881,7 +1911,7 @@ async fn la_ordinaria_nace_con_las_tres_preguntas_base_ligadas_a_su_punto() {
     assert!(preguntas.iter().all(|p| {
         p.pregunta.tipo == TipoPregunta::SiNo
             && p.pregunta.estado == domain::EstadoPregunta::Borrador
-            && p.pregunta.opciones.len() == 3
+            && p.pregunta.opciones.len() == 2
     }));
     let puntos = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
         .await
@@ -3155,8 +3185,14 @@ mod autorregistro {
 mod registro_cerrado {
     use super::*;
     use crate::casos_uso::asambleas::registro::{
-        asistentes_de_reunion, cerrar_registro, reabrir_registro, registrar_poder,
+        asistentes_de_reunion, autorizaciones_de_registro, cerrar_registro, reabrir_registro,
+        registrar_poder,
     };
+
+    fn autorizacion() -> domain::AutorizacionRegistro {
+        domain::AutorizacionRegistro::new("Ana Ruiz, presidenta", Some("Venía en camino"))
+            .expect("válida")
+    }
 
     /// Contexto de una cuenta que solo registra (la mesa de apoyo), sin conducir la asamblea.
     fn solo_registra(e: &Entorno) -> Contexto {
@@ -3186,7 +3222,7 @@ mod registro_cerrado {
         tardio: bool,
     ) -> AppResult<ResultadoRegistro> {
         let mut reg = registro(r, e.duenos[i], vec![e.bienes[i]], vec![]);
-        reg.autorizar_tardio = tardio;
+        reg.autorizacion_tardio = tardio.then(autorizacion);
         registrar_asistente(&e.unidad, &reloj(), ctx, reg).await
     }
 
@@ -3222,7 +3258,7 @@ mod registro_cerrado {
             .await
             .expect("cierra");
         assert!(matches!(
-            reabrir_registro(&e.unidad, &reloj(), &mesa, r.id).await,
+            reabrir_registro(&e.unidad, &reloj(), &mesa, r.id, &autorizacion()).await,
             Err(AppError::SinPermiso(Permiso::AsambleasConducir))
         ));
     }
@@ -3245,7 +3281,7 @@ mod registro_cerrado {
 
         let r = en_registro(&e, ConfiguracionReunion::default()).await;
         assert!(matches!(
-            reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id).await,
+            reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, &autorizacion()).await,
             Err(AppError::Conflicto(_))
         ));
         cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
@@ -3255,11 +3291,66 @@ mod registro_cerrado {
             cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id).await,
             Err(AppError::Conflicto(_))
         ));
-        let reabierta = reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id)
+        let reabierta = reabrir_registro(&e.unidad, &reloj(), &e.ctx, r.id, &autorizacion())
             .await
             .expect("reabre");
         assert!(reabierta.registro_cerrado_en.is_none());
         assert!(reabierta.registro_cerrado_por.is_none());
+    }
+
+    #[tokio::test]
+    async fn el_historial_guarda_quien_autorizo_cada_reapertura_y_cada_tardio() {
+        let e = entorno();
+        let r = en_registro(&e, ConfiguracionReunion::default()).await;
+        let mesa = conduce(&e);
+        cerrar_registro(&e.unidad, &reloj(), &mesa, r.id)
+            .await
+            .expect("cierra");
+        let asistente = registrar_con(&e, &mesa, &r, 1, true)
+            .await
+            .expect("tardío")
+            .asistente;
+        let (tardio, nombre) = (asistente.id, asistente.nombre);
+        reabrir_registro(&e.unidad, &reloj(), &mesa, r.id, &autorizacion())
+            .await
+            .expect("reabre");
+        // Con el registro abierto una autorización que sobra se ignora.
+        registrar_con(&e, &mesa, &r, 2, true).await.expect("normal");
+
+        let historial = autorizaciones_de_registro(&e.unidad, &reloj(), &solo_registra(&e), r.id)
+            .await
+            .expect("historial");
+
+        assert_eq!(
+            historial.iter().map(|a| a.asistente_id).collect::<Vec<_>>(),
+            vec![None, Some(tardio)],
+            "la reapertura (sin asistente) es la más reciente"
+        );
+        assert!(historial.iter().all(|a| a.autorizacion == autorizacion()));
+        assert!(historial.iter().all(|a| a.registrada_por == mesa.actor_id));
+
+        // El acta lo cuenta en orden cronológico, con el nombre del tardío.
+        let acta = super::super::acta::vista_previa_acta(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("acta");
+        assert_eq!(
+            acta.autorizaciones
+                .iter()
+                .map(|a| a.motivo.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                format!("Ingreso tardío de {nombre}"),
+                "Reapertura del registro".to_owned()
+            ]
+        );
+        assert_eq!(
+            acta.autorizaciones[0].autorizado_por,
+            "Ana Ruiz, presidenta"
+        );
+        assert_eq!(
+            acta.autorizaciones[0].comentario.as_deref(),
+            Some("Venía en camino")
+        );
     }
 
     #[tokio::test]
@@ -3304,13 +3395,18 @@ mod registro_cerrado {
 
         assert!(res.asistente.presente, "cuenta para el quórum");
         assert_eq!(res.asistente.tardio_en, Some(ahora()));
-        assert_eq!(res.asistente.tardio_aprobado_por, presidencia.actor_id);
+        assert_eq!(res.asistente.tardio_registrado_por, presidencia.actor_id);
         let lista = asistentes_de_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
             .await
             .expect("lista");
-        assert!(
-            lista[0].asistente.tardio_aprobado_por_nombre.is_some(),
-            "la mesa ve quién lo aprobó"
+        assert_eq!(
+            lista[0].asistente.tardio_autorizado_por.as_deref(),
+            Some("Ana Ruiz, presidenta"),
+            "quien autoriza es la persona escrita, no la cuenta de la mesa"
+        );
+        assert_eq!(
+            lista[0].asistente.tardio_comentario.as_deref(),
+            Some("Venía en camino")
         );
         let vista = ver_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
             .await
@@ -3347,7 +3443,7 @@ mod registro_cerrado {
             .await
             .expect("cierra");
 
-        let vuelve = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, false)
+        let vuelve = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, None)
             .await
             .expect("reingresa sin autorización");
 
@@ -3371,19 +3467,26 @@ mod registro_cerrado {
             .await
             .expect("cierra");
 
-        let sin = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, false).await;
+        let sin = registrar_reingreso(&e.unidad, &reloj(), &e.ctx, r.id, a, None).await;
         assert!(matches!(sin, Err(AppError::Conflicto(_))), "{sin:?}");
 
         let presidencia = conduce(&e);
-        let entra = registrar_reingreso(&e.unidad, &reloj(), &presidencia, r.id, a, true)
-            .await
-            .expect("la mesa lo autoriza");
+        let entra = registrar_reingreso(
+            &e.unidad,
+            &reloj(),
+            &presidencia,
+            r.id,
+            a,
+            Some(autorizacion()),
+        )
+        .await
+        .expect("la mesa lo autoriza");
         assert!(entra.presente);
-        assert_eq!(entra.tardio_aprobado_por, presidencia.actor_id);
+        assert_eq!(entra.tardio_registrado_por, presidencia.actor_id);
     }
 
     #[tokio::test]
-    async fn agregar_un_poder_con_el_registro_cerrado_tambien_exige_autorizacion() {
+    async fn con_el_registro_cerrado_un_asistente_no_suma_bienes_ni_con_autorizacion() {
         let e = entorno();
         let r = en_registro(&e, ConfiguracionReunion::default()).await;
         let a = registrar_con(&e, &e.ctx, &r, 0, false)
@@ -3394,19 +3497,37 @@ mod registro_cerrado {
         cerrar_registro(&e.unidad, &reloj(), &e.ctx, r.id)
             .await
             .expect("cierra");
+        let presidencia = conduce(&e);
         let poder = || PoderRecibido {
             bien_privado_id: e.bienes[1],
             soporte_archivo_id: None,
             soporte_aparte: false,
         };
 
-        let sin = registrar_poder(&e.unidad, &reloj(), &e.ctx, r.id, a, poder(), false).await;
-        assert!(matches!(sin, Err(AppError::Conflicto(_))), "{sin:?}");
-
-        let presidencia = conduce(&e);
-        let con = registrar_poder(&e.unidad, &reloj(), &presidencia, r.id, a, poder(), true)
+        let por_poder = registrar_poder(&e.unidad, &reloj(), &presidencia, r.id, a, poder()).await;
+        assert!(
+            matches!(por_poder, Err(AppError::Conflicto(_))),
+            "{por_poder:?}"
+        );
+        let mut otra_vez = registro(&r, e.duenos[0], vec![], vec![e.bienes[1]]);
+        otra_vez.autorizacion_tardio = Some(autorizacion());
+        let por_registro = registrar_asistente(&e.unidad, &reloj(), &presidencia, otra_vez).await;
+        assert!(
+            matches!(por_registro, Err(AppError::Conflicto(_))),
+            "{por_registro:?}"
+        );
+        let lista = asistentes_de_reunion(&e.unidad, &reloj(), &e.ctx, r.id)
             .await
-            .expect("la mesa autoriza");
+            .expect("lista");
+        assert_eq!(lista[0].asistente.bienes.len(), 1);
+        assert!(lista[0].asistente.tardio_en.is_none());
+
+        reabrir_registro(&e.unidad, &reloj(), &presidencia, r.id, &autorizacion())
+            .await
+            .expect("reabre");
+        let con = registrar_poder(&e.unidad, &reloj(), &presidencia, r.id, a, poder())
+            .await
+            .expect("reabierto, suma el bien");
         assert_eq!(con.bienes.len(), 2);
     }
 

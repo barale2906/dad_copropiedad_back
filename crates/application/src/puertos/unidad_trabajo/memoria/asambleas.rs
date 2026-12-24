@@ -19,11 +19,11 @@ use crate::{
     puertos::{
         RepositorioAsambleas,
         asambleas::{
-            Asistente, AsistenteNuevo, Autorregistro, AutorregistroNuevo, AutorregistroPendiente,
-            BienDeAsistente, BienPadron, BienParaPadron, BienPresente, CanalConvocatoria,
-            CoincidenciaMesa, ConteoVotos, DetalleVoto, DocumentoReunion, EnvioConvocatoria,
-            FotoQuorum, MensajesLinea, ParticipacionActa, Poder, PreguntaGuardada, Presencia,
-            PuntoOrden, ReciboRegistrado, Reunion, VideoReunion,
+            Asistente, AsistenteNuevo, AutorizacionGuardada, Autorregistro, AutorregistroNuevo,
+            AutorregistroPendiente, BienDeAsistente, BienPadron, BienParaPadron, BienPresente,
+            CanalConvocatoria, CoincidenciaMesa, ConteoVotos, DetalleVoto, DocumentoReunion,
+            EnvioConvocatoria, FotoQuorum, MensajesLinea, ParticipacionActa, Poder,
+            PreguntaGuardada, Presencia, PuntoOrden, ReciboRegistrado, Reunion, VideoReunion,
         },
         copropiedades::CargoVigente,
     },
@@ -75,6 +75,7 @@ pub struct DatosAsambleas {
     pub puntos: Vec<(ReunionId, PuntoOrden)>,
     pub documentos: Vec<(ReunionId, DocumentoReunion)>,
     pub videos: Vec<(ReunionId, VideoReunion)>,
+    pub autorizaciones: Vec<AutorizacionGuardada>,
     pub padron: Vec<(ReunionId, BienParaPadron)>,
     pub morosos: Vec<(ReunionId, BienPrivadoId)>,
     pub asistentes: Vec<AsistenteMem>,
@@ -142,6 +143,12 @@ impl TransaccionEnMemoria {
                 moroso: self.es_moroso(r, v.bien),
             })
             .collect();
+        let autorizacion = self
+            .a()
+            .autorizaciones
+            .iter()
+            .find(|x| x.asistente_id == Some(m.a.id))
+            .map(|x| &x.autorizacion);
         Asistente {
             id: m.a.id,
             reunion_id: r,
@@ -168,8 +175,9 @@ impl TransaccionEnMemoria {
                 .map(|v| v.desde)
                 .fold(m.a.creado_en, DateTime::max),
             tardio_en: m.tardio_en,
-            tardio_aprobado_por: m.tardio_por,
-            tardio_aprobado_por_nombre: m.tardio_por.map(|c| format!("Cuenta {}", c.as_uuid())),
+            tardio_registrado_por: m.tardio_por,
+            tardio_autorizado_por: autorizacion.map(|x| x.autorizado_por().to_owned()),
+            tardio_comentario: autorizacion.and_then(|x| x.comentario().map(str::to_owned)),
             presente: self
                 .a()
                 .presencias
@@ -806,16 +814,35 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         Ok(())
     }
 
+    async fn guardar_autorizacion_registro(&mut self, a: &AutorizacionGuardada) -> AppResult<()> {
+        self.datos.asambleas.autorizaciones.push(a.clone());
+        Ok(())
+    }
+
+    async fn autorizaciones_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> AppResult<Vec<AutorizacionGuardada>> {
+        Ok(self
+            .a()
+            .autorizaciones
+            .iter()
+            .rev()
+            .filter(|a| a.reunion_id == reunion)
+            .cloned()
+            .collect())
+    }
+
     async fn marcar_asistente_tardio(
         &mut self,
         id: AsistenteId,
         en: DateTime<Utc>,
-        aprobado_por: Option<CuentaId>,
+        registrado_por: Option<CuentaId>,
     ) -> AppResult<()> {
         let m = self.asistente_mem(id)?;
         if m.tardio_en.is_none() {
             m.tardio_en = Some(en);
-            m.tardio_por = aprobado_por;
+            m.tardio_por = registrado_por;
         }
         Ok(())
     }

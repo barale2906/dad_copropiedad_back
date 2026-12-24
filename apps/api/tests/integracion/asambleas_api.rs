@@ -236,7 +236,7 @@ async fn flujo_completo_de_una_asamblea_por_la_api(pool: PgPool) {
         &ph,
         Method::POST,
         &format!("/asambleas/{r}/preguntas"),
-        Some(json!({ "enunciado": "¿Aprueba el presupuesto?", "tipo": "si_no", "con_abstencion": true })),
+        Some(json!({ "enunciado": "¿Aprueba el presupuesto?", "tipo": "si_no" })),
         StatusCode::CREATED,
     )
     .await;
@@ -323,7 +323,10 @@ async fn flujo_completo_de_una_asamblea_por_la_api(pool: PgPool) {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(res["escrutinio"]["decision"]["decision"], "aprobada");
+    let e = &res["escrutinio"];
+    assert_eq!(e["decision"]["decision"], "aprobada");
+    assert_eq!(e["opciones"].as_array().map(Vec::len), Some(2));
+    assert_eq!(e["abstencion"]["conteo"]["unidades"], 0);
     let d = ok(
         &ph,
         Method::GET,
@@ -2104,19 +2107,34 @@ async fn con_el_registro_cerrado_solo_entra_quien_la_mesa_autoriza_como_tardio(p
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(v["error"]["codigo"], "conflicto");
 
-    // … y con ella queda marcado como tardío, con el nombre de quien lo aprobó.
+    // … ni con una autorización que no diga quién autoriza …
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/asistentes"),
+            Some(json!({
+                "persona_id": personas[1], "bienes_propios": [bienes[1]],
+                "autorizacion_tardio": { "autorizado_por": "  " }
+            })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+
+    // … y con ella queda marcado como tardío, con el nombre de quien lo autorizó.
     let v = ok(
         &ph,
         Method::POST,
         &format!("/asambleas/{r}/asistentes"),
         Some(json!({
-            "persona_id": personas[1], "bienes_propios": [bienes[1]], "autorizar_tardio": true
+            "persona_id": personas[1], "bienes_propios": [bienes[1]],
+            "autorizacion_tardio": { "autorizado_por": "Ana Ruiz", "comentario": "Venía en camino" }
         })),
         StatusCode::CREATED,
     )
     .await;
     assert_eq!(v["asistente"]["presente"], true);
     assert!(v["asistente"]["tardio_en"].is_string(), "{v}");
+    let v_tardio = v["asistente"]["id"].clone();
     let lista = ok(
         &ph,
         Method::GET,
@@ -2136,10 +2154,29 @@ async fn con_el_registro_cerrado_solo_entra_quien_la_mesa_autoriza_como_tardio(p
     };
     assert!(por_id(&primero)["tardio_en"].is_null());
     let tardio = por_id(&id(&v["asistente"]));
-    assert!(
-        tardio["tardio_aprobado_por"].is_string(),
-        "quién lo aprobó: {tardio}"
-    );
+    assert_eq!(tardio["tardio_aprobado_por"], "Ana Ruiz", "{tardio}");
+    assert_eq!(tardio["tardio_comentario"], "Venía en camino");
+
+    // A quien ya es asistente no se le agregan bienes, ni con autorización.
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/asistentes/{primero}/poderes"),
+            Some(json!({ "bien_privado_id": bienes[2] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = ph
+        .pedir(
+            Method::POST,
+            &format!("/asambleas/{r}/asistentes"),
+            Some(json!({
+                "persona_id": personas[0], "autorizacion_tardio": { "autorizado_por": "Ana Ruiz" },
+                "poderes": [{ "bien_privado_id": bienes[2] }]
+            })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
 
     // El registro sigue cerrado para los demás hasta que se reabra.
     let (s, _) = ph
@@ -2150,15 +2187,34 @@ async fn con_el_registro_cerrado_solo_entra_quien_la_mesa_autoriza_como_tardio(p
         )
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
+    // Reabrir exige decir quién lo autoriza: la mesa no autoriza a su nombre.
+    let (s, v) = transicion(&ph, &r, "reabrir_registro").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["error"]["codigo"], "validacion");
     let abierta = ok(
         &ph,
         Method::POST,
         &format!("/asambleas/{r}/transiciones"),
-        Some(json!({ "accion": "reabrir_registro" })),
+        Some(json!({
+            "accion": "reabrir_registro",
+            "autorizacion": { "autorizado_por": "Luis Mora, administrador" }
+        })),
         StatusCode::OK,
     )
     .await;
     assert!(abierta["registro_cerrado_en"].is_null());
+    let historial = ok(
+        &ph,
+        Method::GET,
+        &format!("/asambleas/{r}/autorizaciones-registro"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(historial.as_array().map(Vec::len), Some(2), "{historial}");
+    assert_eq!(historial[0]["autorizado_por"], "Luis Mora, administrador");
+    assert!(historial[0]["asistente_id"].is_null());
+    assert_eq!(historial[1]["asistente_id"], v_tardio);
     ok(
         &ph,
         Method::POST,

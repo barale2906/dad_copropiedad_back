@@ -44,7 +44,7 @@ asambleas a la vez con las mismas líneas de WhatsApp.
   calcula ambas y decide una; por unidades se advierte en el acta (art. 49).
 - Reglas: simple (más de la mitad de lo habilitado, art. 45), calificada 70 % del total
   (art. 46) o personalizada (porcentaje sobre presentes o total, según el reglamento).
-- Tipos: sí/no (con abstención opcional), selección única, selección múltiple (cada opción se
+- Tipos: sí/no (la abstención se calcula; ver «Cambios»), selección única, selección múltiple (cada opción se
   decide por separado) y **elección por cociente electoral** con residuos mayores (votos en
   blanco cuentan para el cociente; un empate en el último cupo queda marcado). Las elecciones
   de consejo, revisor fiscal y comité crean las asignaciones de rol (origen `asamblea`) cuando
@@ -167,6 +167,26 @@ persona**, en la misma transacción, sin reabrirlo para los demás, y el asisten
 `tardio_en` con la cuenta que lo aprobó (su nombre se resuelve con una función `SECURITY DEFINER`
 porque las cuentas son de otro ámbito) y auditado como `asambleas.registro.tardio`. Quien ya había
 estado presente y se retiró vuelve sin autorización.
+
+**2026-12-23: la autorización de tardío no suma bienes.** Con el registro cerrado, a quien ya es
+asistente no se le agregan bienes (propios ni con poder), ni siquiera con `autorizar_tardio`: sería
+seguir recibiendo registros. La autorización es solo para personas nuevas o para el ingreso de quien
+nunca estuvo presente; para sumar bienes se reabre el registro.
+
+**2026-12-23: la mesa no autoriza, registra quién autorizó.** La mesa la opera normalmente un tercero
+contratado, así que atribuir a su cuenta la reapertura del registro o un ingreso tardío era falso.
+Ambas operaciones exigen ahora escribir quién autoriza (nombre y cargo) y admiten un comentario;
+`autorizar_tardio` (sí/no) pasa a ser `autorizacion_tardio`. Se guardan en `autorizaciones_registro`,
+historial de solo inserción, con la cuenta que operó aparte. El nombre es texto libre a propósito:
+quien preside puede no tener cuenta ni estar en el censo. Es un dato personal, por eso la auditoría
+solo guarda el id de la autorización. El acta las lista en orden cronológico, bajo la asistencia; los
+tardíos anteriores a este cambio no aparecen ahí, porque no consta quién los autorizó.
+
+**2026-12-23: la abstención se calcula, no se vota.** Era una opción más de las preguntas sí/no y
+quedaba en cero aunque hubiera asistentes sin votar. Ahora es lo habilitado menos lo que votó por
+alguna opción (`Escrutinio::con_abstencion_calculada`), en todos los tipos de pregunta, y queda fija
+al cerrar. No cambia ninguna decisión: la mayoría ya se medía sobre los habilitados. Los resultados
+guardados antes la calculan al leerse; si alguien votó «Abstención» como opción, se suma ahí.
 
 **2026-12-17: videos internos en la proyección.** Mientras la gente se registra, la pantalla de la
 sala repite en bucle videos cortos de la entidad (bienvenida, cómo votar). Son propios: un archivo

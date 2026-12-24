@@ -52,9 +52,8 @@ pub struct DefinicionPregunta {
     pub max_selecciones: u16,
     pub cupos: Option<u16>,
     pub cargo: Option<CargoEleccion>,
-    /// En sí/no se puede omitir: se usan «Sí», «No» y, si `con_abstencion`, «Abstención».
+    /// En sí/no se puede omitir: se usan «Sí» y «No» (la abstención se calcula).
     pub opciones: Vec<NuevaOpcion>,
-    pub con_abstencion: bool,
     pub punto_id: Option<PuntoOrdenId>,
     /// `None` = el de la reunión; `Some(0)` = sin temporizador.
     pub temporizador_segundos: Option<u32>,
@@ -68,8 +67,7 @@ fn construir(
 ) -> AppResult<PreguntaGuardada> {
     let mut opciones = d.opciones;
     if d.tipo == TipoPregunta::SiNo && opciones.is_empty() {
-        let n = if d.con_abstencion { 3 } else { 2 };
-        opciones = TEXTOS_SI_NO[..n]
+        opciones = TEXTOS_SI_NO
             .iter()
             .map(|t| NuevaOpcion {
                 texto: (*t).to_owned(),
@@ -298,7 +296,6 @@ pub(super) async fn cargar_preguntas_estandar<T: TxAsambleas>(
             cupos: None,
             cargo: None,
             opciones: Vec::new(),
-            con_abstencion: true,
             punto_id: puntos.get(q.indice_punto).copied(),
             temporizador_segundos: None,
         };

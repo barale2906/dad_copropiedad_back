@@ -126,6 +126,66 @@ impl EstadoAutorregistro {
     }
 }
 
+/// Largo máximo del nombre de quien autoriza.
+pub const MAX_AUTORIZADO_POR: usize = 200;
+
+/// Largo máximo del comentario de una autorización.
+pub const MAX_COMENTARIO_AUTORIZACION: usize = 500;
+
+/// Quién ordenó reabrir el registro o dejar entrar a un tardío.
+///
+/// Quien opera la mesa suele ser un tercero: ejecuta la orden, pero no la autoriza. Por eso el
+/// nombre se escribe siempre y nunca se deduce de la cuenta que hace la operación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorizacionRegistro {
+    autorizado_por: String,
+    comentario: Option<String>,
+}
+
+impl AutorizacionRegistro {
+    /// Valida y recorta los textos; un comentario en blanco equivale a no tenerlo.
+    ///
+    /// # Errors
+    ///
+    /// [`DominioError::DatoInvalido`] si falta quién autoriza o un texto supera su máximo.
+    pub fn new(autorizado_por: &str, comentario: Option<&str>) -> Result<Self, DominioError> {
+        let autorizado_por = autorizado_por.trim();
+        if autorizado_por.is_empty() {
+            return Err(DominioError::DatoInvalido {
+                campo: "autorizado_por",
+                regla: "indique quién autoriza",
+            });
+        }
+        if autorizado_por.chars().count() > MAX_AUTORIZADO_POR {
+            return Err(DominioError::DatoInvalido {
+                campo: "autorizado_por",
+                regla: "máximo 200 caracteres",
+            });
+        }
+        let comentario = comentario.map(str::trim).filter(|c| !c.is_empty());
+        if comentario.is_some_and(|c| c.chars().count() > MAX_COMENTARIO_AUTORIZACION) {
+            return Err(DominioError::DatoInvalido {
+                campo: "comentario",
+                regla: "máximo 500 caracteres",
+            });
+        }
+        Ok(Self {
+            autorizado_por: autorizado_por.to_owned(),
+            comentario: comentario.map(str::to_owned),
+        })
+    }
+
+    /// Nombre (y cargo, si se escribió) de quien autoriza.
+    pub fn autorizado_por(&self) -> &str {
+        &self.autorizado_por
+    }
+
+    /// Observación libre de la mesa.
+    pub fn comentario(&self) -> Option<&str> {
+        self.comentario.as_deref()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -150,6 +210,20 @@ mod tests {
             estado().evaluar(" 1025 ", ahora()),
             ResultadoIntento::Correcto
         );
+    }
+
+    #[test]
+    fn la_autorizacion_exige_quien_autoriza_y_recorta_los_textos() {
+        let a = AutorizacionRegistro::new("  Ana Ruiz, presidenta ", Some("  ")).expect("válida");
+        assert_eq!(a.autorizado_por(), "Ana Ruiz, presidenta");
+        assert_eq!(a.comentario(), None);
+        let con = AutorizacionRegistro::new("Ana", Some(" Llovía ")).expect("válida");
+        assert_eq!(con.comentario(), Some("Llovía"));
+
+        assert!(AutorizacionRegistro::new("   ", None).is_err());
+        assert!(AutorizacionRegistro::new(&"a".repeat(201), None).is_err());
+        assert!(AutorizacionRegistro::new("Ana", Some(&"ñ".repeat(500))).is_ok());
+        assert!(AutorizacionRegistro::new("Ana", Some(&"ñ".repeat(501))).is_err());
     }
 
     #[test]

@@ -65,6 +65,16 @@ pub struct ResultadoOpcion {
     pub cupos: Option<u16>,
 }
 
+/// Abstención: habilitados que no votaron por ninguna opción. Se calcula, no se vota.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Abstencion {
+    pub conteo: Conteo,
+    /// Porcentaje sobre lo habilitado, por coeficiente (4 decimales).
+    pub porcentaje_coeficiente: Decimal,
+    /// Porcentaje sobre lo habilitado, por unidades (4 decimales).
+    pub porcentaje_unidades: Decimal,
+}
+
 /// Decisión de la pregunta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
@@ -100,6 +110,11 @@ pub struct Escrutinio {
     pub votantes: Conteo,
     /// Habilitados que no votaron.
     pub sin_votar: Conteo,
+    /// Con la pregunta abierta es lo que falta por votar; al cerrarla queda como la abstención.
+    /// Los resultados guardados antes de calcularla la reciben con
+    /// [`Escrutinio::con_abstencion_calculada`].
+    #[serde(default)]
+    pub abstencion: Abstencion,
     pub opciones: Vec<ResultadoOpcion>,
     pub decision: Decision,
     /// La pregunta decide por unidades: la ley exige coeficientes (art. 45; riesgo de
@@ -113,6 +128,9 @@ pub struct VotosOpcion {
     pub opcion_id: OpcionId,
     pub votos: Conteo,
 }
+
+/// Texto de la opción que llevaban las preguntas sí/no antes de calcular la abstención.
+const ABSTENCION_COMO_OPCION: &str = "Abstención";
 
 fn porcentaje(parte: Decimal, total: Decimal) -> Decimal {
     if total <= Decimal::ZERO {
@@ -236,10 +254,37 @@ impl Escrutinio {
             total,
             votantes,
             sin_votar: habilitados.menos(&votantes),
+            abstencion: Abstencion::default(),
             opciones,
             decision,
             advertencia_unidades: base == BaseComputo::Unidades,
         }
+        .con_abstencion_calculada()
+    }
+
+    /// Calcula la abstención: lo habilitado menos lo que votó por alguna opción. Las preguntas
+    /// sí/no anteriores traían «Abstención» como una opción más: se retira de las opciones y sus
+    /// votos quedan sumados aquí. Aplicarla dos veces da lo mismo.
+    #[must_use]
+    pub fn con_abstencion_calculada(mut self) -> Self {
+        let conteo = if matches!(self.decision, Decision::Aprobada | Decision::NoAprobada) {
+            self.opciones
+                .retain(|o| !o.texto.eq_ignore_ascii_case(ABSTENCION_COMO_OPCION));
+            self.opciones
+                .iter()
+                .fold(self.habilitados, |resto, o| resto.menos(&o.votos))
+        } else {
+            self.sin_votar
+        };
+        self.abstencion = Abstencion {
+            conteo,
+            porcentaje_coeficiente: porcentaje(conteo.coeficiente, self.habilitados.coeficiente),
+            porcentaje_unidades: porcentaje(
+                Decimal::from(conteo.unidades),
+                Decimal::from(self.habilitados.unidades),
+            ),
+        };
+        self
     }
 
     /// Resultado de una opción.
@@ -274,8 +319,8 @@ mod tests {
             &p,
             Conteo::new(dec!(0.60), 40),
             Conteo::new(dec!(1), 100),
-            Conteo::new(dec!(0.55), 38),
-            &votos(&p, &[(dec!(0.31), 10), (dec!(0.20), 25), (dec!(0.04), 3)]),
+            Conteo::new(dec!(0.51), 35),
+            &votos(&p, &[(dec!(0.31), 10), (dec!(0.20), 25)]),
             |_| None,
         );
         assert_eq!(e.decision, Decision::Aprobada);
@@ -283,9 +328,86 @@ mod tests {
         // Por unidades no habría aprobado (10 de 40).
         assert_eq!(e.opciones[0].aprobada_en_otra_base, Some(false));
         assert_eq!(e.opciones[1].aprobada, None);
-        assert_eq!(e.sin_votar, Conteo::new(dec!(0.05), 2));
+        assert_eq!(e.sin_votar, Conteo::new(dec!(0.09), 5));
+        assert_eq!(e.abstencion.conteo, e.sin_votar);
+        assert_eq!(e.abstencion.porcentaje_coeficiente, dec!(15));
+        assert_eq!(e.abstencion.porcentaje_unidades, dec!(12.5));
         assert_eq!(e.opciones[0].porcentaje_coeficiente, dec!(51.6667));
         assert!(!e.advertencia_unidades);
+    }
+
+    #[test]
+    fn la_abstencion_votada_como_opcion_se_suma_a_la_calculada() {
+        let p = pregunta(
+            TipoPregunta::SiNo,
+            &["Sí", "No", "Abstención"],
+            EstadoPregunta::Cerrada,
+        );
+        let e = Escrutinio::calcular(
+            &p,
+            Conteo::new(dec!(0.60), 40),
+            Conteo::new(dec!(1), 100),
+            Conteo::new(dec!(0.55), 38),
+            &votos(&p, &[(dec!(0.31), 10), (dec!(0.20), 25), (dec!(0.04), 3)]),
+            |_| None,
+        );
+        assert_eq!(e.opciones.len(), 2);
+        // 0.04 (3 bienes) la votaron y 0.05 (2 bienes) no votaron.
+        assert_eq!(e.abstencion.conteo, Conteo::new(dec!(0.09), 5));
+        assert_eq!(e.decision, Decision::Aprobada);
+        assert_eq!(e.clone().con_abstencion_calculada(), e);
+    }
+
+    #[test]
+    fn un_resultado_guardado_sin_abstencion_la_calcula_al_leerlo() {
+        let p = pregunta(
+            TipoPregunta::SiNo,
+            &["Sí", "No", "Abstención"],
+            EstadoPregunta::Cerrada,
+        );
+        let mut e = Escrutinio::calcular(
+            &p,
+            Conteo::new(dec!(0.34), 34),
+            Conteo::new(dec!(1), 552),
+            Conteo::new(dec!(0.09), 9),
+            &votos(&p, &[(dec!(0.02), 2), (dec!(0.07), 7)]),
+            |_| None,
+        );
+        // Como se guardaba: «Abstención» entre las opciones, en cero, y sin el campo calculado.
+        e.opciones.push(ResultadoOpcion {
+            opcion_id: p.opciones[2].id,
+            texto: "Abstención".into(),
+            votos: Conteo::default(),
+            aprobada: None,
+            ..e.opciones[0].clone()
+        });
+        let mut json = serde_json::to_value(&e).expect("serializa");
+        json.as_object_mut().expect("objeto").remove("abstencion");
+        let leido = serde_json::from_value::<Escrutinio>(json)
+            .expect("lee")
+            .con_abstencion_calculada();
+        assert_eq!(leido.opciones.len(), 2);
+        assert_eq!(leido.abstencion.conteo, Conteo::new(dec!(0.25), 25));
+        assert_eq!(leido.decision, Decision::NoAprobada);
+    }
+
+    #[test]
+    fn en_seleccion_multiple_la_abstencion_no_resta_un_bien_por_cada_opcion() {
+        let mut p = pregunta(
+            TipoPregunta::SeleccionMultiple,
+            &["A", "B"],
+            EstadoPregunta::Cerrada,
+        );
+        p.max_selecciones = 2;
+        let e = Escrutinio::calcular(
+            &p,
+            Conteo::new(dec!(0.6), 30),
+            Conteo::new(dec!(1), 100),
+            Conteo::new(dec!(0.4), 20),
+            &votos(&p, &[(dec!(0.4), 20), (dec!(0.4), 20)]),
+            |_| None,
+        );
+        assert_eq!(e.abstencion.conteo, Conteo::new(dec!(0.2), 10));
     }
 
     #[test]

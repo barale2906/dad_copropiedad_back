@@ -30646,7 +30646,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra\nquien la mesa autoriza como tardío) o lo reabre, instala (exige quórum), suspende, reanuda,\ncierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.",
+        "summary": "Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra\nquien traiga autorización, como tardío) o lo reabre (exige `autorizacion`), instala (exige quórum), suspende, reanuda,\ncierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.",
         "operationId": "asambleas_transicionar",
         "parameters": [
           {
@@ -30723,6 +30723,16 @@
           },
           "409": {
             "description": "Transición inválida (`conflicto_estado`) o sin quórum (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Reabrir sin decir quién autoriza o cancelar sin motivo (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31273,7 +31283,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizacion_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31293,7 +31303,7 @@
             }
           },
           "409": {
-            "description": "Bien en otro asistente, cargo prohibido, máximo de poderes o registro cerrado sin autorizar el ingreso tardío (`conflicto`)",
+            "description": "Bien en otro asistente, cargo prohibido, máximo de poderes, o registro cerrado sin autorizar el ingreso tardío o con una persona que ya es asistente (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31303,7 +31313,7 @@
             }
           },
           "422": {
-            "description": "Sin bienes, teléfono inválido o falta el soporte (`validacion`)",
+            "description": "Sin bienes, teléfono inválido, falta el soporte o la autorización no dice quién autoriza (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31325,7 +31335,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Agrega un poder a un asistente ya registrado.",
+        "summary": "Agrega un poder a un asistente ya registrado. Solo con el registro abierto: cerrado, un asistente no suma bienes.",
         "operationId": "asambleas_agregar_poder",
         "parameters": [
           {
@@ -31356,15 +31366,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "name": "autorizar_tardio",
-            "in": "query",
-            "description": "`true` para abrir el registro un momento y marcar al asistente como tardío (exige\n`asambleas.conducir`).",
-            "required": false,
-            "schema": {
-              "type": "boolean"
             }
           }
         ],
@@ -31400,7 +31401,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31420,7 +31421,7 @@
             }
           },
           "409": {
-            "description": "Bien ocupado, cargo prohibido, máximo o registro cerrado sin autorizar el ingreso tardío (`conflicto`)",
+            "description": "Bien ocupado, cargo prohibido, máximo de poderes o registro cerrado (`conflicto`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31508,7 +31509,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31582,17 +31583,24 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "autorizar_tardio",
-            "in": "query",
-            "description": "`true` para abrir el registro un momento y marcar al asistente como tardío (exige\n`asambleas.conducir`).",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReingresoPeticion"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Reingreso registrado",
@@ -31615,7 +31623,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizacion_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31636,6 +31644,97 @@
           },
           "409": {
             "description": "Ya estaba presente, o el registro está cerrado y no se autorizó el ingreso tardío (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La autorización no dice quién autoriza (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorizaciones-registro": {
+      "get": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Quién autorizó cada reapertura del registro y cada ingreso tardío, lo más reciente primero.",
+        "operationId": "asambleas_listar_autorizaciones",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autorizaciones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AutorizacionRegistroRespuesta"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.registrar` ni `asambleas.ver` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31723,7 +31822,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31831,7 +31930,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -31922,7 +32021,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -32020,7 +32119,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizar_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -35030,7 +35129,7 @@
             }
           },
           "403": {
-            "description": "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "description": "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizacion_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -35060,7 +35159,7 @@
             }
           },
           "422": {
-            "description": "Falta el soporte del poder (`validacion`)",
+            "description": "Falta el soporte del poder o la autorización no dice quién autoriza (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -61190,6 +61289,30 @@
           }
         }
       },
+      "Abstencion": {
+        "type": "object",
+        "description": "Abstención: habilitados que no votaron por ninguna opción.",
+        "required": [
+          "conteo",
+          "porcentaje_coeficiente",
+          "porcentaje_unidades"
+        ],
+        "properties": {
+          "conteo": {
+            "$ref": "#/components/schemas/ConteoEscrutinio"
+          },
+          "porcentaje_coeficiente": {
+            "type": "string",
+            "description": "Porcentaje sobre lo habilitado, por coeficiente (4 decimales).",
+            "example": "15.0000"
+          },
+          "porcentaje_unidades": {
+            "type": "string",
+            "description": "Porcentaje sobre lo habilitado, por unidades (4 decimales).",
+            "example": "12.5000"
+          }
+        }
+      },
       "AccionCampanaPeticion": {
         "type": "object",
         "description": "Cambio de estado de una campaña.",
@@ -62362,9 +62485,16 @@
             "type": "boolean",
             "description": "`true` si la persona está en la sala: se registra presente y cuenta para el quórum al\naprobar (exige el registro abierto). En una presencial se asume siempre; en una mixta la\nmesa lo elige; en una virtual se rechaza (`validacion`)."
           },
-          "autorizar_tardio": {
-            "type": "boolean",
-            "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
+          "autorizacion_tardio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutorizacionRegistroPeticion",
+                "description": "Con el registro cerrado, quién autoriza que esta persona entre: la mesa (con\n`asambleas.conducir`) le abre el registro un momento y queda como asistente tardío."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -62942,7 +63072,14 @@
               "string",
               "null"
             ],
-            "description": "Nombre de quien aprobó el ingreso tardío."
+            "description": "Nombre de quien autorizó el ingreso tardío, como lo escribió la mesa (en los ingresos\nanteriores a pedir ese nombre, el de la cuenta que lo registró)."
+          },
+          "tardio_comentario": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Comentario de esa autorización."
           }
         }
       },
@@ -63101,6 +63238,36 @@
           }
         }
       },
+      "AutorizacionActa": {
+        "type": "object",
+        "description": "Quién autorizó reabrir el registro o el ingreso de un asistente tardío.",
+        "required": [
+          "hora",
+          "motivo",
+          "autorizado_por"
+        ],
+        "properties": {
+          "hora": {
+            "type": "string",
+            "description": "Hora ya formateada."
+          },
+          "motivo": {
+            "type": "string",
+            "description": "`Reapertura del registro` o `Ingreso tardío de <asistente>`.",
+            "example": "Reapertura del registro"
+          },
+          "autorizado_por": {
+            "type": "string",
+            "description": "Dato personal: nombre (y cargo) de quien autorizó."
+          },
+          "comentario": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AutorizacionPeticion": {
         "type": "object",
         "description": "Autorización de reservas de un tenedor.",
@@ -63133,6 +63300,64 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "AutorizacionRegistroPeticion": {
+        "type": "object",
+        "description": "Quién autoriza reabrir el registro o el ingreso de un asistente tardío. La mesa ejecuta, no\nautoriza: el nombre se escribe siempre y no se toma de la cuenta que hace la petición.",
+        "required": [
+          "autorizado_por"
+        ],
+        "properties": {
+          "autorizado_por": {
+            "type": "string",
+            "description": "Nombre (y cargo) de quien autoriza. Obligatorio, hasta 200 caracteres.",
+            "example": "Ana Ruiz, presidenta de la asamblea"
+          },
+          "comentario": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Comentario adicional, hasta 500 caracteres.",
+            "example": "La asamblea aprobó recibir a quienes estaban en la fila"
+          }
+        }
+      },
+      "AutorizacionRegistroRespuesta": {
+        "type": "object",
+        "description": "Autorización registrada durante la asamblea.",
+        "required": [
+          "id",
+          "autorizado_por",
+          "registrada_en"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asistente_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Asistente tardío al que se dejó entrar; `null` = se reabrió el registro para todos."
+          },
+          "autorizado_por": {
+            "type": "string"
+          },
+          "comentario": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registrada_en": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -69295,6 +69520,7 @@
           "orden_del_dia",
           "quorum",
           "asistentes",
+          "autorizaciones",
           "morosos",
           "efecto_mora",
           "preguntas",
@@ -69361,6 +69587,13 @@
             "items": {
               "$ref": "#/components/schemas/AsistenteActa"
             }
+          },
+          "autorizaciones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutorizacionActa"
+            },
+            "description": "Reaperturas del registro e ingresos tardíos, en orden cronológico."
           },
           "morosos": {
             "type": "array",
@@ -71735,6 +71968,7 @@
           "total",
           "votantes",
           "sin_votar",
+          "abstencion",
           "opciones",
           "decision",
           "advertencia_unidades"
@@ -71762,6 +71996,10 @@
           "sin_votar": {
             "$ref": "#/components/schemas/ConteoEscrutinio",
             "description": "Habilitados que no votaron."
+          },
+          "abstencion": {
+            "$ref": "#/components/schemas/Abstencion",
+            "description": "Lo habilitado menos lo que votó por alguna opción. Definitiva al cerrar la pregunta; con\nella abierta es lo que falta por votar."
           },
           "opciones": {
             "type": "array",
@@ -86974,10 +87212,7 @@
             "items": {
               "$ref": "#/components/schemas/OpcionPeticion"
             },
-            "description": "En sí/no se puede omitir (se usan «Sí», «No» y «Abstención» si `con_abstencion`)."
-          },
-          "con_abstencion": {
-            "type": "boolean"
+            "description": "En sí/no se omite: son «Sí» y «No». La abstención no es una opción, se calcula."
           },
           "punto_id": {
             "type": [
@@ -88743,9 +88978,16 @@
               }
             ]
           },
-          "autorizar_tardio": {
-            "type": "boolean",
-            "description": "Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta\npersona: queda como asistente tardío con el nombre de quien lo aprobó."
+          "autorizacion_tardio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutorizacionRegistroPeticion",
+                "description": "Con el registro cerrado, quién autoriza que esta persona entre: la mesa (con\n`asambleas.conducir`) le abre el registro un momento y queda como asistente tardío.\nNo sirve para sumar bienes a quien ya es asistente (409 `conflicto`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -88964,6 +89206,23 @@
           "creada_en": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ReingresoPeticion": {
+        "type": "object",
+        "description": "Reingreso de un asistente. El cuerpo se puede omitir.",
+        "properties": {
+          "autorizacion_tardio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutorizacionRegistroPeticion",
+                "description": "Con el registro cerrado y para quien nunca estuvo presente: quién autoriza su ingreso\ntardío (exige `asambleas.conducir`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -93507,6 +93766,17 @@
               "null"
             ],
             "description": "Obligatorio al cancelar."
+          },
+          "autorizacion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutorizacionRegistroPeticion",
+                "description": "Obligatoria al reabrir el registro: quién lo autoriza (422 `validacion` si falta)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

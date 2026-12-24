@@ -2,6 +2,7 @@
 //! tablero y WebSocket en vivo.
 
 use application::{
+    AppError,
     casos_uso::asambleas::{
         quorum::{foto_manual, quorum_actual, tablero_en_vivo},
         registro::{cerrar_registro, reabrir_registro},
@@ -31,8 +32,9 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::dto::{
-    ConfiguracionAsambleaDto, ConstanciaRespuesta, DetalleReunionRespuesta, DocumentoDto,
-    OrdenPeticion, PuntoRespuesta, QuorumRespuesta, ReunionRespuesta, TableroRespuesta,
+    AutorizacionRegistroPeticion, ConfiguracionAsambleaDto, ConstanciaRespuesta,
+    DetalleReunionRespuesta, DocumentoDto, OrdenPeticion, PuntoRespuesta, QuorumRespuesta,
+    ReunionRespuesta, TableroRespuesta,
 };
 use crate::{
     en_vivo::tablero_json,
@@ -760,9 +762,9 @@ pub async fn segunda_convocatoria(
 #[serde(rename_all = "snake_case")]
 pub enum AccionReunion {
     AbrirRegistro,
-    /// Por orden de quien preside: nadie nuevo entra salvo con la autorización de la mesa.
+    /// Por orden de quien preside: nadie nuevo entra salvo con una autorización.
     CerrarRegistro,
-    /// Vuelve a recibir asistentes sin autorización individual.
+    /// Vuelve a recibir asistentes sin autorización individual. Exige `autorizacion`.
     ReabrirRegistro,
     Instalar,
     Suspender,
@@ -777,10 +779,12 @@ pub struct TransicionPeticion {
     pub accion: AccionReunion,
     /// Obligatorio al cancelar.
     pub motivo: Option<String>,
+    /// Obligatoria al reabrir el registro: quién lo autoriza (422 `validacion` si falta).
+    pub autorizacion: Option<AutorizacionRegistroPeticion>,
 }
 
 /// Abre el registro, lo cierra por orden de quien preside (`cerrar_registro`: después solo entra
-/// quien la mesa autoriza como tardío) o lo reabre, instala (exige quórum), suspende, reanuda,
+/// quien traiga autorización, como tardío) o lo reabre (exige `autorizacion`), instala (exige quórum), suspende, reanuda,
 /// cierra (cierra las preguntas abiertas y envía el resumen por WhatsApp) o cancela.
 #[utoipa::path(
     post,
@@ -792,6 +796,7 @@ pub struct TransicionPeticion {
     responses(
         (status = OK, description = "Reunión actualizada", body = ReunionRespuesta),
         (status = CONFLICT, description = "Transición inválida (`conflicto_estado`) o sin quórum (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Reabrir sin decir quién autoriza o cancelar sin motivo (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Abrir, cerrar y reabrir el registro, instalar, suspender, reanudar y cerrar: `asambleas.conducir`; cancelar: `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
@@ -808,7 +813,15 @@ pub async fn transicionar(
             uc::abrir_registro(u, &RelojSistema, c, id, state.url_web.as_deref()).await?
         }
         AccionReunion::CerrarRegistro => cerrar_registro(u, &RelojSistema, c, id).await?,
-        AccionReunion::ReabrirRegistro => reabrir_registro(u, &RelojSistema, c, id).await?,
+        AccionReunion::ReabrirRegistro => {
+            let autorizacion = p
+                .autorizacion
+                .ok_or_else(|| {
+                    AppError::Validacion("indique quién autoriza reabrir el registro".into())
+                })?
+                .try_into()?;
+            reabrir_registro(u, &RelojSistema, c, id, &autorizacion).await?
+        }
         AccionReunion::Instalar => uc::instalar(u, &RelojSistema, c, id).await?,
         AccionReunion::Suspender => uc::suspender_o_reanudar(u, &RelojSistema, c, id, true).await?,
         AccionReunion::Reanudar => uc::suspender_o_reanudar(u, &RelojSistema, c, id, false).await?,

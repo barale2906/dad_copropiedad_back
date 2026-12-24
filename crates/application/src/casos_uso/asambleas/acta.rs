@@ -26,8 +26,8 @@ use crate::{
         RepositorioAsambleas, RepositorioCopropiedad, RepositorioPersonas, Transaccion,
         UnidadDeTrabajo,
         actas::{
-            AsistenteActa, DatosActa, FilaFirma, HojaRotulos, PlanillaFirmas, PreguntaActa,
-            QuorumActa, VotoActa, hora_local,
+            AsistenteActa, AutorizacionActa, DatosActa, FilaFirma, HojaRotulos, PlanillaFirmas,
+            PreguntaActa, QuorumActa, VotoActa, hora_local,
         },
         asambleas::Reunion,
     },
@@ -100,8 +100,32 @@ pub(crate) async fn datos_acta<T: TxAsambleas>(
         .collect();
     let presencias = tx.presencias(r.id).await?;
     let poderes = tx.poderes(r.id).await?;
+    let registrados = tx.asistentes(r.id).await?;
+    // El historial llega con lo más reciente primero; el acta lo cuenta en orden. Los tardíos sin
+    // autorización escrita (anteriores a pedirla) no figuran: no consta quién los autorizó.
+    let autorizaciones = tx
+        .autorizaciones_registro(r.id)
+        .await?
+        .into_iter()
+        .rev()
+        .map(|x| AutorizacionActa {
+            hora: hora(x.registrada_en, tz),
+            motivo: match x.asistente_id {
+                None => "Reapertura del registro".into(),
+                Some(id) => format!(
+                    "Ingreso tardío de {}",
+                    registrados
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map_or("un asistente", |a| a.nombre.as_str())
+                ),
+            },
+            autorizado_por: x.autorizacion.autorizado_por().to_owned(),
+            comentario: x.autorizacion.comentario().map(str::to_owned),
+        })
+        .collect();
     let mut asistentes = Vec::new();
-    for a in tx.asistentes(r.id).await? {
+    for a in registrados {
         let propias: Vec<_> = presencias
             .iter()
             .filter(|p| p.asistente_id == a.id)
@@ -232,6 +256,7 @@ pub(crate) async fn datos_acta<T: TxAsambleas>(
             .collect(),
         quorum,
         asistentes,
+        autorizaciones,
         morosos: padron
             .iter()
             .filter(|b| b.moroso)

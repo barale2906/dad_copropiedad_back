@@ -13,9 +13,10 @@
 
 use chrono::{DateTime, Utc};
 use domain::{
-    ArchivoId, AsistenteId, BienPrivadoId, CalidadRepresentacion, CodigoRotulo, Documento,
-    EstadoPoder, EstadoReunion, MetodoRegistro, Modalidad, MotivoSalida, Permiso, PersonaId,
-    PoderId, PresenciaId, ReunionId, Telefono, TipoArchivo, TipoPersona,
+    ArchivoId, AsistenteId, AutorizacionRegistro, AutorizacionRegistroId, BienPrivadoId,
+    CalidadRepresentacion, CodigoRotulo, Documento, EstadoPoder, EstadoReunion, MetodoRegistro,
+    Modalidad, MotivoSalida, Permiso, PersonaId, PoderId, PresenciaId, ReunionId, Telefono,
+    TipoArchivo, TipoPersona,
 };
 use sha2::{Digest, Sha256};
 
@@ -36,7 +37,10 @@ use crate::{
     puertos::{
         LectorPlanillas, RegistroAuditoria, Reloj, RepositorioAsambleas, RepositorioPersonas,
         Transaccion, UnidadDeTrabajo,
-        asambleas::{Asistente, AsistenteNuevo, CoincidenciaMesa, Poder, Presencia, Reunion},
+        asambleas::{
+            Asistente, AsistenteNuevo, AutorizacionGuardada, CoincidenciaMesa, Poder, Presencia,
+            Reunion,
+        },
         copropiedades::Persona,
         mensajeria::{ContenidoSaliente, MensajeSaliente},
     },
@@ -127,9 +131,9 @@ pub struct RegistroAsistente {
     pub enviar_confirmacion: bool,
     /// `Mesa` (el día de la reunión, cuenta para el quórum) o `Prerregistro`.
     pub metodo: MetodoRegistro,
-    /// Con el registro cerrado, quien registra (con `asambleas.conducir`) lo abre un momento
-    /// para esta persona: queda como asistente tardío con la cuenta que lo aprobó.
-    pub autorizar_tardio: bool,
+    /// Con el registro cerrado, quién autorizó que esta persona entre: la mesa (con
+    /// `asambleas.conducir`) le abre el registro un momento y queda como asistente tardío.
+    pub autorizacion_tardio: Option<AutorizacionRegistro>,
 }
 
 /// Resultado del registro.
@@ -150,7 +154,8 @@ pub struct ResultadoRegistro {
 /// - [`AppError::SinPermiso`] sin `asambleas.registrar`.
 /// - [`AppError::NoEncontrado`] si la reunión o la persona no existen.
 /// - [`AppError::Conflicto`] si un bien no lo representa la persona, ya está en otro
-///   asistente presente, el apoderado tiene un cargo prohibido o supera el máximo de poderes.
+///   asistente presente, el apoderado tiene un cargo prohibido o supera el máximo de poderes; con
+///   el registro cerrado, sin `autorizacion_tardio` o si la persona ya es asistente.
 /// - [`AppError::Validacion`] si falta el soporte obligatorio, no hay bienes o el teléfono es
 ///   inválido.
 pub async fn registrar_asistente<U>(
@@ -205,7 +210,7 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
             "el asistente debe representar al menos un bien privado".into(),
         ));
     }
-    let tardio = exigir_registro_abierto_o_tardio(ctx, &r, registro.autorizar_tardio)?;
+    let tardio = exigir_registro_abierto_o_tardio(ctx, &r, registro.autorizacion_tardio.as_ref())?;
     let ahora = reloj.ahora();
     let persona = persona_de(tx, &registro.persona).await?;
     let telefono = match registro
@@ -219,6 +224,8 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
     };
 
     let (asistente_id, nuevo) = match tx.asistente_de_persona(r.id, persona.id).await? {
+        // La autorización de tardío es para quien llega, no para que un asistente sume bienes.
+        Some(_) if tardio.is_some() => return Err(sin_mas_bienes()),
         Some(a) => (a.id, false),
         None => {
             let a = AsistenteNuevo {
@@ -235,8 +242,8 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
         }
     };
 
-    if tardio {
-        marcar_tardio(tx, ctx, &r, asistente_id, ahora).await?;
+    if let Some(autorizacion) = tardio {
+        marcar_tardio(tx, ctx, &r, asistente_id, autorizacion, ahora).await?;
     }
     let padron = tx.padron(r.id).await?;
     let mut avisos = Vec::new();
@@ -336,41 +343,77 @@ pub(crate) async fn registrar_en<T: TxAsambleas>(
     })
 }
 
-/// Si el registro está cerrado, solo entra quien la mesa autoriza (asistente tardío), y eso exige
-/// `asambleas.conducir`. Devuelve `true` cuando el registro es tardío.
-fn exigir_registro_abierto_o_tardio(
+/// Si el registro está cerrado, solo entra quien trae una autorización (asistente tardío), y
+/// registrarla exige `asambleas.conducir`. Devuelve la autorización que aplica, o `None` si el
+/// registro está abierto (entonces no hace falta y se ignora).
+fn exigir_registro_abierto_o_tardio<'a>(
     ctx: &Contexto,
     r: &Reunion,
-    autorizar_tardio: bool,
-) -> AppResult<bool> {
+    autorizacion: Option<&'a AutorizacionRegistro>,
+) -> AppResult<Option<&'a AutorizacionRegistro>> {
     if r.registro_cerrado_en.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
-    if !autorizar_tardio {
+    let Some(autorizacion) = autorizacion else {
         return Err(AppError::Conflicto(
-            "el registro está cerrado: autorice el ingreso tardío o reabra el registro".into(),
+            "el registro está cerrado: indique quién autoriza el ingreso tardío o reabra el registro"
+                .into(),
         ));
-    }
+    };
     ctx.exigir(Permiso::AsambleasConducir)?;
-    Ok(true)
+    Ok(Some(autorizacion))
 }
 
-/// Marca al asistente como tardío con la cuenta que lo aprobó y lo deja auditado.
+/// Guarda quién autorizó y devuelve el id para la auditoría, que no repite el nombre.
+async fn guardar_autorizacion<T: TxAsambleas>(
+    tx: &mut T,
+    ctx: &Contexto,
+    reunion: ReunionId,
+    asistente: Option<AsistenteId>,
+    autorizacion: &AutorizacionRegistro,
+    ahora: DateTime<Utc>,
+) -> AppResult<AutorizacionRegistroId> {
+    let id = AutorizacionRegistroId::nuevo();
+    tx.guardar_autorizacion_registro(&AutorizacionGuardada {
+        id,
+        reunion_id: reunion,
+        asistente_id: asistente,
+        autorizacion: autorizacion.clone(),
+        registrada_por: ctx.actor_id,
+        registrada_en: ahora,
+    })
+    .await?;
+    Ok(id)
+}
+
+/// Con el registro cerrado, quien ya es asistente no suma bienes, ni siquiera con autorización.
+fn sin_mas_bienes() -> AppError {
+    AppError::Conflicto(
+        "el registro está cerrado: no se agregan bienes a un asistente ya registrado (reabra el registro para hacerlo)"
+            .into(),
+    )
+}
+
+/// Marca al asistente como tardío, guarda quién lo autorizó y lo deja auditado.
 async fn marcar_tardio<T: TxAsambleas>(
     tx: &mut T,
     ctx: &Contexto,
     r: &Reunion,
     asistente: AsistenteId,
+    autorizacion: &AutorizacionRegistro,
     ahora: DateTime<Utc>,
 ) -> AppResult<()> {
     tx.marcar_asistente_tardio(asistente, ahora, ctx.actor_id)
         .await?;
+    let id = guardar_autorizacion(tx, ctx, r.id, Some(asistente), autorizacion, ahora).await?;
     tx.registrar(
         EventoAuditoria::ok(ACCION_TARDIO, "asistente", asistente.as_uuid()).con_detalle(
-            DetalleAuditoria::vacio().con(
-                "registro_cerrado_en",
-                r.registro_cerrado_en.map(|d| d.to_rfc3339()),
-            )?,
+            DetalleAuditoria::vacio()
+                .con(
+                    "registro_cerrado_en",
+                    r.registro_cerrado_en.map(|d| d.to_rfc3339()),
+                )?
+                .con("autorizacion_id", id.as_uuid().to_string())?,
         ),
     )
     .await
@@ -536,8 +579,8 @@ async fn agregar_poder<T: TxAsambleas>(
 ///
 /// # Errors
 ///
-/// Como [`registrar_asistente`]; con el registro cerrado exige `autorizar_tardio` y
-/// `asambleas.conducir`.
+/// Como [`registrar_asistente`]; [`AppError::Conflicto`] siempre que el registro esté cerrado: el
+/// ingreso tardío es para personas nuevas, no para sumar bienes a quien ya está.
 pub async fn registrar_poder<U>(
     unidad: &U,
     reloj: &impl Reloj,
@@ -545,7 +588,6 @@ pub async fn registrar_poder<U>(
     reunion: ReunionId,
     asistente: AsistenteId,
     poder: PoderRecibido,
-    autorizar_tardio: bool,
 ) -> AppResult<Asistente>
 where
     U: UnidadDeTrabajo,
@@ -557,11 +599,10 @@ where
     if !(r.estado == EstadoReunion::Convocada || r.estado.admite_registro()) {
         return Err(AppError::Conflicto("la reunión no admite registro".into()));
     }
-    let tardio = exigir_registro_abierto_o_tardio(ctx, &r, autorizar_tardio)?;
-    let a = asistente_de(&mut tx, reunion, asistente).await?;
-    if tardio {
-        marcar_tardio(&mut tx, ctx, &r, asistente, reloj.ahora()).await?;
+    if r.registro_cerrado_en.is_some() {
+        return Err(sin_mas_bienes());
     }
+    let a = asistente_de(&mut tx, reunion, asistente).await?;
     let persona = tx
         .persona(a.persona_id)
         .await?
@@ -723,14 +764,14 @@ async fn salida_en<T: TxAsambleas>(
 ///
 /// [`AppError::SinPermiso`]; [`AppError::NoEncontrado`]; [`AppError::Conflicto`] si ya está
 /// presente o si el registro está cerrado y el asistente nunca había entrado (sin
-/// `autorizar_tardio`, que exige `asambleas.conducir`).
+/// `autorizacion_tardio`, que exige `asambleas.conducir`).
 pub async fn registrar_reingreso<U>(
     unidad: &U,
     reloj: &impl Reloj,
     ctx: &Contexto,
     reunion: ReunionId,
     asistente: AsistenteId,
-    autorizar_tardio: bool,
+    autorizacion_tardio: Option<AutorizacionRegistro>,
 ) -> AppResult<Asistente>
 where
     U: UnidadDeTrabajo,
@@ -745,7 +786,7 @@ where
         reunion,
         asistente,
         ACCION_REINGRESO,
-        autorizar_tardio,
+        autorizacion_tardio.as_ref(),
     )
     .await?;
     tx.confirmar().await?;
@@ -777,7 +818,7 @@ async fn ingreso_en<T: TxAsambleas>(
     reunion: ReunionId,
     asistente: AsistenteId,
     accion: crate::auditoria::AccionAuditoria,
-    autorizar_tardio: bool,
+    autorizacion_tardio: Option<&AutorizacionRegistro>,
 ) -> AppResult<Asistente> {
     let r = reunion_de(tx, reunion).await?;
     if !r.estado.admite_registro() {
@@ -788,9 +829,10 @@ async fn ingreso_en<T: TxAsambleas>(
         return Err(AppError::Conflicto("el asistente ya está presente".into()));
     }
     let ahora = reloj.ahora();
-    if llega_con_el_registro_cerrado(tx, &r, &a).await? {
-        exigir_registro_abierto_o_tardio(ctx, &r, autorizar_tardio)?;
-        marcar_tardio(tx, ctx, &r, asistente, ahora).await?;
+    if llega_con_el_registro_cerrado(tx, &r, &a).await?
+        && let Some(autorizacion) = exigir_registro_abierto_o_tardio(ctx, &r, autorizacion_tardio)?
+    {
+        marcar_tardio(tx, ctx, &r, asistente, autorizacion, ahora).await?;
     }
     tx.abrir_presencia(reunion, &presencia(asistente, ctx, ahora))
         .await?;
@@ -806,7 +848,7 @@ async fn ingreso_en<T: TxAsambleas>(
 }
 
 /// Cierra el registro por orden de quien preside: desde ahora nadie nuevo entra al quórum salvo
-/// con la aprobación de la mesa (asistente tardío). Se puede reabrir con [`reabrir_registro`].
+/// con una autorización (asistente tardío). Se puede reabrir con [`reabrir_registro`].
 ///
 /// # Errors
 ///
@@ -848,6 +890,7 @@ where
 }
 
 /// Vuelve a abrir el registro cerrado por error o porque la asamblea decidió recibir más gente.
+/// Queda en el historial quién lo autorizó, aparte de la cuenta que lo hace.
 ///
 /// # Errors
 ///
@@ -858,6 +901,7 @@ pub async fn reabrir_registro<U>(
     reloj: &impl Reloj,
     ctx: &Contexto,
     reunion: ReunionId,
+    autorizacion: &AutorizacionRegistro,
 ) -> AppResult<Reunion>
 where
     U: UnidadDeTrabajo,
@@ -872,15 +916,40 @@ where
     r.registro_cerrado_en = None;
     r.registro_cerrado_por = None;
     tx.actualizar_reunion(&r).await?;
-    tx.registrar(EventoAuditoria::ok(
-        ACCION_REABRIR_REGISTRO,
-        "reunion",
-        reunion.as_uuid(),
-    ))
+    let id = guardar_autorizacion(&mut tx, ctx, reunion, None, autorizacion, reloj.ahora()).await?;
+    tx.registrar(
+        EventoAuditoria::ok(ACCION_REABRIR_REGISTRO, "reunion", reunion.as_uuid()).con_detalle(
+            DetalleAuditoria::vacio().con("autorizacion_id", id.as_uuid().to_string())?,
+        ),
+    )
     .await?;
     tx.avisar_en_vivo(reunion).await?;
     tx.confirmar().await?;
     Ok(r)
+}
+
+/// Quién autorizó cada reapertura del registro y cada ingreso tardío, lo más reciente primero.
+///
+/// # Errors
+///
+/// [`AppError::SinPermiso`] sin `asambleas.registrar` ni `asambleas.ver`;
+/// [`AppError::NoEncontrado`].
+pub async fn autorizaciones_de_registro<U>(
+    unidad: &U,
+    reloj: &impl Reloj,
+    ctx: &Contexto,
+    reunion: ReunionId,
+) -> AppResult<Vec<AutorizacionGuardada>>
+where
+    U: UnidadDeTrabajo,
+    U::Transaccion: TxAsambleas,
+{
+    if ctx.exigir(Permiso::AsambleasRegistrar).is_err() {
+        ctx.exigir(Permiso::AsambleasVer)?;
+    }
+    let mut tx = abrir(unidad, reloj, ctx).await?;
+    reunion_de(&mut tx, reunion).await?;
+    tx.autorizaciones_registro(reunion).await
 }
 
 /// Liga (o cambia) el rótulo del asistente. `None` lo libera.
@@ -1290,7 +1359,7 @@ where
         r.id,
         a.id,
         super::ACCION_REGISTRAR,
-        false,
+        None,
     )
     .await?;
     tx.confirmar().await?;

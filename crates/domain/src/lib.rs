@@ -105,23 +105,23 @@ pub use horario::{ExcepcionHorario, FranjaSemanal, Horario};
 pub use ids::{
     ActivoId, AcuerdoPagoId, AdministradoraId, AgrupacionId, AjusteObligacionId, AnuncianteId,
     AplicacionPagoId, ArchivoId, AsignacionParqueaderoId, AsignacionRolId, AsistenteBienId,
-    AsistenteId, AutorizacionAccesoId, AutorizacionId, AutorregistroId, BeneficiarioFinalId,
-    BienPrivadoId, CambioCensoId, CampanaCensoId, CampanaId, CargoId, CategoriaTicketId,
-    CausacionMoraId, CentroCostoId, CertificadoCarteraId, CertificadoFirmaId, ComprobanteId,
-    ComunicadoId, ConceptoCobroId, ConceptoRetencionId, ConciliacionId, ConfiguracionContableId,
-    ConsentimientoBiometricoId, ContratoLaboralId, ContratoServicioId, ConversacionId,
-    CorrespondenciaId, CorteFacturacionId, CreativoId, CredencialId, CuadroCoeficientesId,
-    CuentaCobroId, CuentaContableId, CuentaId, CuentaTesoreriaId, CuotaExtraordinariaId,
-    DeduccionRetencionId, DispositivoAccesoId, DispositivoPushId, DocumentoElectronicoId, EgresoId,
-    EmpleadoId, EnvioSetPruebasId, EventoAccesoId, EventoPasarelaId, ExtractoBancarioId,
-    FacturaProveedorId, FacturaRecibidaId, FacturaVentaId, FormatoExogenaId, FotoQuorumId,
-    GeneracionExogenaId, ImportacionId, ItemFacturacionId, LineaSuscripcionId,
-    LiquidacionExpensasId, LiquidacionId, LiquidacionNominaId, MascotaId, MensajeTicketId,
-    ModuloContribucionId, MovimientoExtractoId, MovimientoInventarioId, NotaEstadosId,
-    NovedadMinutaId, NovedadNominaId, ObligacionCobroId, ObligacionId, OpcionId, OrdenTrabajoId,
-    OrganizacionId, ParametroLaboralId, ParticipacionId, PerfilTributarioId, PeriodoContableId,
-    PeriodoNominaId, PersonaId, PlanMantenimientoId, PlantillaContableId, PoderId,
-    PoliticaCarteraId, PoliticaPublicidadId, PoliticaTratamientoId, PreguntaFrecuenteId,
+    AsistenteId, AutorizacionAccesoId, AutorizacionId, AutorizacionRegistroId, AutorregistroId,
+    BeneficiarioFinalId, BienPrivadoId, CambioCensoId, CampanaCensoId, CampanaId, CargoId,
+    CategoriaTicketId, CausacionMoraId, CentroCostoId, CertificadoCarteraId, CertificadoFirmaId,
+    ComprobanteId, ComunicadoId, ConceptoCobroId, ConceptoRetencionId, ConciliacionId,
+    ConfiguracionContableId, ConsentimientoBiometricoId, ContratoLaboralId, ContratoServicioId,
+    ConversacionId, CorrespondenciaId, CorteFacturacionId, CreativoId, CredencialId,
+    CuadroCoeficientesId, CuentaCobroId, CuentaContableId, CuentaId, CuentaTesoreriaId,
+    CuotaExtraordinariaId, DeduccionRetencionId, DispositivoAccesoId, DispositivoPushId,
+    DocumentoElectronicoId, EgresoId, EmpleadoId, EnvioSetPruebasId, EventoAccesoId,
+    EventoPasarelaId, ExtractoBancarioId, FacturaProveedorId, FacturaRecibidaId, FacturaVentaId,
+    FormatoExogenaId, FotoQuorumId, GeneracionExogenaId, ImportacionId, ItemFacturacionId,
+    LineaSuscripcionId, LiquidacionExpensasId, LiquidacionId, LiquidacionNominaId, MascotaId,
+    MensajeTicketId, ModuloContribucionId, MovimientoExtractoId, MovimientoInventarioId,
+    NotaEstadosId, NovedadMinutaId, NovedadNominaId, ObligacionCobroId, ObligacionId, OpcionId,
+    OrdenTrabajoId, OrganizacionId, ParametroLaboralId, ParticipacionId, PerfilTributarioId,
+    PeriodoContableId, PeriodoNominaId, PersonaId, PlanMantenimientoId, PlantillaContableId,
+    PoderId, PoliticaCarteraId, PoliticaPublicidadId, PoliticaTratamientoId, PreguntaFrecuenteId,
     PreguntaId, PresenciaId, PresupuestoId, ProductoPlataformaId, PuenteId, PuntoAccesoId,
     PuntoAtencionId, PuntoOrdenId, ReaperturaPeriodoId, ReciboCajaId, ReclamacionId, RecursoId,
     ReglaContabilizacionId, ReportePublicidadId, ResenaId, ReservaId, ResidenciaId,
@@ -160,13 +160,15 @@ pub use publicidad::{
     FormatoCreativo, ModeloCobro, ObjetivoCampana, Segmentacion,
 };
 pub use quorum::{Convocatoria, Quorum, QuorumReunion};
-pub use registro_asamblea::{EstadoAutorregistro, EstadoCodigo, ResultadoIntento};
+pub use registro_asamblea::{
+    AutorizacionRegistro, EstadoAutorregistro, EstadoCodigo, ResultadoIntento,
+};
 pub use reserva::{
     CanalReserva, CategoriaBienComun, CobroPor, CobroReserva, ConceptoCargo, DestinoCobro,
     EstadoPago, EstadoRecurso, EstadoReserva, Franja, MetodoEntrega, ModalidadCita, ModoAsignacion,
     PoliticaReserva, QuienReserva, TipoEntrega, TipoRecurso, VinculoSolicitante,
 };
-pub use resultados::{Conteo, Decision, Escrutinio, ResultadoOpcion, VotosOpcion};
+pub use resultados::{Abstencion, Conteo, Decision, Escrutinio, ResultadoOpcion, VotosOpcion};
 pub use reunion::{
     EfectoMora, EstadoActa, EstadoPunto, EstadoReunion, GrupoReunion, MAX_VIDEOS_PROYECCION,
     Modalidad, TipoDocumentoReunion, TipoReunion, validar_url_video,

@@ -690,14 +690,19 @@ El orden de la gestión es:
    **Registro adelantado — código y autorregistro (presenciales, virtuales y mixtas).** `GET …/registro-publico` y el resto de la página pública sirven a toda asamblea con registro (404 solo en la consulta por escrito). En una **presencial** no hace falta imprimir la hoja de códigos: el código y el enlace van en el correo de la convocatoria; la persona adelanta sus datos y, el día de la asamblea, la mesa aprueba con ella presente (`POST …/autorregistros/{id}/aprobar` con `en_sala`: siempre en una presencial —exige el registro abierto, 409 `conflicto` si no—, opcional en una mixta, 422 en una virtual) y queda en la sala contando para el quórum en ese momento. El cuerpo de aprobar acepta además `soporte_aparte` (el poder llegó en físico o por WhatsApp). Nada pendiente cuenta para el quórum, en ninguna modalidad. La búsqueda de la mesa (`GET …/mesa?texto=`) trae por bien `autorregistro_pendiente_id` y `autorregistro_pendiente_nombre` cuando alguien adelantó el registro de ese inmueble: úselos para ofrecer «Aprobar en la sala» sin salir de la búsqueda.
    **Remotos y mixtas — código y autorregistro.** Al convocar se genera un código por bien (`…/codigos-registro/hoja` descarga el PDF con una tarjeta por propietario, `asambleas.convocar`; `POST …/codigos-registro/regenerar` invalida los anteriores). La página pública `/registro-asamblea/{copropiedad_id}/{reunion_id}` (sin sesión) usa `GET …/registro-publico` (ficha), `POST …/autorregistro` (inmueble + código + nombre + documento + celular o correo; 201 `pendiente`; 422 con el mismo mensaje para inmueble o código inválidos; 429 `demasiados_intentos` tras tres fallos, 15 min) y `POST …/autorregistro/estado` (estado y, aprobado, `token_papeleta` nuevo para abrir la papeleta). La mesa (`asambleas.registrar`) lista `GET …/autorregistros` (con el representante del padrón y su documento enmascarado, y `documento_coincide`), aprueba (`…/autorregistros/{id}/aprobar`, con `soporte_archivo_id` si entra como apoderado) o rechaza (`…/rechazar`, motivo). **Ningún mensaje sale antes de la validación y de abrir el registro**: avíselo en la interfaz. Aprobar no cuenta para el quórum: la persona ingresa con su papeleta. Mientras el registro está **pendiente** la mesa puede **corregir sus datos** (`PATCH …/autorregistros/{id}` con `nombre`, `documento`, `telefono?`, `correo?`; 204; `asambleas.registrar`; 409 si ya se resolvió, 422 si faltan datos o el contacto): al aprobar, el documento corregido se vuelve a comparar con el del padrón (`documento_coincide`), así un documento mal escrito ya no obliga a entrar como apoderado.
    **Cierre del registro y tardíos** (`asambleas.conducir`): `POST …/transiciones` con
-   `{accion:"cerrar_registro"}` o `{accion:"reabrir_registro"}`; la reunión trae
+   `{accion:"cerrar_registro"}` o `{accion:"reabrir_registro", autorizacion:{autorizado_por, comentario?}}`
+   (422 `validacion` sin `autorizado_por`); la reunión trae
    `registro_cerrado_en` (`null` = abierto). Con el registro cerrado, registrar un asistente nuevo
-   (`POST …/asistentes`), agregar un poder (`POST …/poderes?autorizar_tardio=`), reingresar a quien
-   nunca estuvo presente (`POST …/reingreso?autorizar_tardio=`) o aprobar un autorregistro
-   (`autorizar_tardio` en el cuerpo) responde 409 `conflicto`; repitiendo la petición con
-   `autorizar_tardio: true` (solo con `asambleas.conducir`) entra y queda marcado: el asistente
-   trae `tardio_en` y `tardio_aprobado_por` (nombre de quien lo aprobó). La papeleta de quien nunca
-   entró responde 409 mientras el registro esté cerrado: debe acudir a la mesa.
+   (`POST …/asistentes`), reingresar a quien
+   nunca estuvo presente (`POST …/reingreso`) o aprobar un autorregistro responde 409 `conflicto`; repitiendo la petición con
+   `autorizacion_tardio: {autorizado_por, comentario?}` en el cuerpo (solo con `asambleas.conducir`) entra y queda marcado: el asistente
+   trae `tardio_en`, `tardio_aprobado_por` (quien autorizó) y `tardio_comentario`. **Pregunte siempre
+   quién autoriza**: la mesa la opera un tercero, no tome el nombre de la sesión.
+   `GET …/autorizaciones-registro` da el historial (`asistente_id` nulo = reapertura);
+   el acta lo trae en `autorizaciones`. La papeleta de quien nunca
+   entró responde 409 mientras el registro esté cerrado: debe acudir a la mesa. **A quien ya es
+   asistente no se le agregan bienes con el registro cerrado**, ni con autorización: `POST …/poderes`
+   y `POST …/asistentes` con su persona responden 409; oculte «Agregar inmueble» hasta reabrirlo.
 
    **Videos de la proyección** (hasta 5 por asamblea): la pantalla de la sala los repite en bucle
    mientras el registro está abierto. `GET …/videos` (`asambleas.ver`) los lista en orden con
@@ -725,7 +730,8 @@ El orden de la gestión es:
    `asambleas.votos.ver_detalle` y cada consulta queda auditada (adviértalo en la interfaz).
    El escrutinio (`Escrutinio` en `…/resultados`, en el tablero y en el WebSocket) trae
    `habilitados`, `votantes`, `sin_votar` y `total` (`ConteoEscrutinio`: coeficiente y
-   unidades), las `opciones` (`ResultadoOpcion`) y la `decision`, etiquetada por su campo
+   unidades), la `abstencion` (habilitados que no votaron por ninguna opción: se calcula, no es una
+   opción; muéstrela al cerrar la pregunta, mientras está abierta es lo que falta por votar), las `opciones` (`ResultadoOpcion`) y la `decision`, etiquetada por su campo
    `decision` (`aprobada`, `no_aprobada`, `ganadora`, `sin_ganadora`, `por_opcion` o `reparto`,
    que lleva el cociente y los `cupos` por plancha). `regla` tiene la misma forma que
    `regla_mayoria` de la pregunta (`calificada_70`).

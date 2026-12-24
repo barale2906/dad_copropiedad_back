@@ -6,10 +6,10 @@
 //! Los handlers deben usar estos tipos en lugar de los de `axum`.
 
 use axum::{
-    extract::{FromRequest, FromRequestParts},
+    extract::{FromRequest, FromRequestParts, OptionalFromRequest, Request},
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::ApiError;
 
@@ -21,6 +21,20 @@ pub struct Json<T>(pub T);
 impl<T: Serialize> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
         axum::Json(self.0).into_response()
+    }
+}
+
+/// `Option<Json<T>>`: un cuerpo que se puede omitir (petición sin `Content-Type`).
+impl<T, S> OptionalFromRequest<S> for Json<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, ApiError> {
+        let cuerpo = <axum::Json<T> as OptionalFromRequest<S>>::from_request(req, state).await?;
+        Ok(cuerpo.map(|axum::Json(valor)| Self(valor)))
     }
 }
 

@@ -181,6 +181,9 @@ mixta y lea el correo en Mailpit; la página pública es la del front y no exige
 `…490_codigos_y_autorregistro_asamblea` crea `codigos_registro` y `autorregistros_asamblea`.
 `…500_registro_cerrado_y_asistentes_tardios` agrega el cierre del registro (`reuniones.registro_cerrado_en`), la marca de
 asistente tardío y la función `nombre_de_cuenta_de_entidad`; tras actualizar, aplique `make migrar` y reinicie la API.
+`…550_autorizaciones_registro` guarda quién autoriza reabrir el registro o un ingreso tardío. El contrato cambia
+(`autorizar_tardio` → `autorizacion_tardio`): despliegue la API y el cliente web juntos.
+`…560_abstencion_calculada` quita la opción «Abstención» de las preguntas sí/no sin abrir: ahora se calcula al cerrar.
 `…510_videos_de_proyeccion` agrega `videos_reunion` y admite `video/mp4` y `video/webm` en `archivos`; los videos de la proyección
 se suben desde «Convocar» (hasta 24 MB cada uno, 5 por asamblea) o se definen por URL, y suenan sin sonido hasta que se activa.
 

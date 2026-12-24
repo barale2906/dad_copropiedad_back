@@ -7,15 +7,16 @@ use application::{
         votaciones::ResultadoVoto,
     },
     puertos::asambleas::{
-        Asistente, BienDeAsistente, CoincidenciaMesa, ConfiguracionReunion, DocumentoReunion,
-        EnvioConvocatoria, Poder, PreguntaGuardada, PuntoOrden, Reunion,
+        Asistente, AutorizacionGuardada, BienDeAsistente, CoincidenciaMesa, ConfiguracionReunion,
+        DocumentoReunion, EnvioConvocatoria, Poder, PreguntaGuardada, PuntoOrden, Reunion,
     },
 };
 use chrono::{DateTime, Utc};
 use domain::{
-    BaseComputo, BaseMayoria, CalidadRepresentacion, CargoEleccion, Convocatoria, EfectoMora,
-    EstadoActa, EstadoPoder, EstadoPregunta, EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad,
-    QuorumReunion, ReglaMayoria, TipoDocumentoReunion, TipoPregunta, TipoReunion, TipoVoto,
+    AutorizacionRegistro, BaseComputo, BaseMayoria, CalidadRepresentacion, CargoEleccion,
+    Convocatoria, DominioError, EfectoMora, EstadoActa, EstadoPoder, EstadoPregunta, EstadoPunto,
+    EstadoReunion, MetodoRegistro, Modalidad, QuorumReunion, ReglaMayoria, TipoDocumentoReunion,
+    TipoPregunta, TipoReunion, TipoVoto,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -326,6 +327,49 @@ impl From<TableroEnVivo> for TableroRespuesta {
 // Registro
 // ---------------------------------------------------------------------------------------------
 
+/// Quién autoriza reabrir el registro o el ingreso de un asistente tardío. La mesa ejecuta, no
+/// autoriza: el nombre se escribe siempre y no se toma de la cuenta que hace la petición.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AutorizacionRegistroPeticion {
+    /// Nombre (y cargo) de quien autoriza. Obligatorio, hasta 200 caracteres.
+    #[schema(example = "Ana Ruiz, presidenta de la asamblea")]
+    pub autorizado_por: String,
+    /// Comentario adicional, hasta 500 caracteres.
+    #[schema(example = "La asamblea aprobó recibir a quienes estaban en la fila")]
+    pub comentario: Option<String>,
+}
+
+impl TryFrom<AutorizacionRegistroPeticion> for AutorizacionRegistro {
+    type Error = DominioError;
+
+    fn try_from(p: AutorizacionRegistroPeticion) -> Result<Self, DominioError> {
+        Self::new(&p.autorizado_por, p.comentario.as_deref())
+    }
+}
+
+/// Autorización registrada durante la asamblea.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutorizacionRegistroRespuesta {
+    pub id: Uuid,
+    /// Asistente tardío al que se dejó entrar; `null` = se reabrió el registro para todos.
+    pub asistente_id: Option<Uuid>,
+    pub autorizado_por: String,
+    pub comentario: Option<String>,
+    pub registrada_en: DateTime<Utc>,
+}
+
+impl From<AutorizacionGuardada> for AutorizacionRegistroRespuesta {
+    fn from(a: AutorizacionGuardada) -> Self {
+        Self {
+            id: a.id.as_uuid(),
+            asistente_id: a.asistente_id.map(domain::AsistenteId::as_uuid),
+            autorizado_por: a.autorizacion.autorizado_por().to_owned(),
+            comentario: a.autorizacion.comentario().map(str::to_owned),
+            registrada_en: a.registrada_en,
+        }
+    }
+}
+
 /// Bien que representa un asistente.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BienAsistenteRespuesta {
@@ -373,8 +417,11 @@ pub struct AsistenteRespuesta {
     pub entrega_confirmacion: Option<String>,
     /// Cuándo se registró con el registro ya cerrado (asistente tardío); `null` si no lo es.
     pub tardio_en: Option<DateTime<Utc>>,
-    /// Nombre de quien aprobó el ingreso tardío.
+    /// Nombre de quien autorizó el ingreso tardío, como lo escribió la mesa (en los ingresos
+    /// anteriores a pedir ese nombre, el de la cuenta que lo registró).
     pub tardio_aprobado_por: Option<String>,
+    /// Comentario de esa autorización.
+    pub tardio_comentario: Option<String>,
 }
 
 impl AsistenteRespuesta {
@@ -391,7 +438,8 @@ impl AsistenteRespuesta {
             bienes: a.bienes.into_iter().map(Into::into).collect(),
             entrega_confirmacion: entrega,
             tardio_en: a.tardio_en,
-            tardio_aprobado_por: a.tardio_aprobado_por_nombre,
+            tardio_aprobado_por: a.tardio_autorizado_por,
+            tardio_comentario: a.tardio_comentario,
         }
     }
 }

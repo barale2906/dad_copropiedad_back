@@ -17,7 +17,8 @@ use application::{
         quorum::tablero_en_vivo,
         registro::{
             PersonaAsistente, PoderRecibido, RegistroAsistente, asistentes_de_reunion,
-            listar_poderes, registrar_asistente, registrar_poder,
+            autorizaciones_de_registro, cerrar_registro, listar_poderes, reabrir_registro,
+            registrar_asistente, registrar_poder,
         },
         reportes::{costo_whatsapp, reporte_asistencia},
         reuniones::{
@@ -205,7 +206,7 @@ async fn registrar(
             rotulo: None,
             enviar_confirmacion: true,
             metodo: MetodoRegistro::Mesa,
-            autorizar_tardio: false,
+            autorizacion_tardio: None,
         },
     )
     .await
@@ -225,7 +226,6 @@ fn si_no() -> DefinicionPregunta {
         cupos: None,
         cargo: None,
         opciones: Vec::new(),
-        con_abstencion: false,
         punto_id: None,
         temporizador_segundos: None,
     }
@@ -295,7 +295,6 @@ async fn el_soporte_aparte_se_guarda_y_la_mesa_lista_primero_al_ultimo_registrad
             soporte_archivo_id: None,
             soporte_aparte: true,
         },
-        false,
     )
     .await
     .expect("poder con soporte aparte");
@@ -319,6 +318,36 @@ async fn el_soporte_aparte_se_guarda_y_la_mesa_lista_primero_al_ultimo_registrad
     .execute(&duenio)
     .await;
     assert!(ambos.is_err());
+}
+
+#[sqlx::test(migrator = "MIGRACIONES")]
+async fn la_autorizacion_de_reabrir_se_guarda_y_no_se_modifica(duenio: PgPool) {
+    linea(&duenio, "PNID-1").await;
+    let p = ph(&duenio, 2, Decimal::new(20, 2), 302).await;
+    let u = UnidadDeTrabajoPg::new(pool_como_app(&duenio).await);
+    let r = en_registro(&u, &p).await;
+    let quien = domain::AutorizacionRegistro::new("Ana Ruiz", Some("Hay fila")).expect("válida");
+    cerrar_registro(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("cierra");
+    reabrir_registro(&u, &RelojSistema, &p.ctx, r.id, &quien)
+        .await
+        .expect("reabre");
+
+    let historial = autorizaciones_de_registro(&u, &RelojSistema, &p.ctx, r.id)
+        .await
+        .expect("historial");
+    assert_eq!(historial.len(), 1);
+    assert_eq!(historial[0].autorizacion, quien);
+    assert_eq!(historial[0].asistente_id, None);
+
+    for sql in [
+        "UPDATE autorizaciones_registro SET autorizado_por = 'Otra' WHERE reunion_id = $1",
+        "DELETE FROM autorizaciones_registro WHERE reunion_id = $1",
+    ] {
+        let cambio = sqlx::query(sql).bind(r.id.as_uuid()).execute(&duenio).await;
+        assert!(cambio.is_err(), "solo inserción: {sql}");
+    }
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]
