@@ -164,7 +164,9 @@ impl GeneradorActas for GeneradorTypst {
 
 #[cfg(test)]
 mod tests {
-    use application::puertos::actas::{AsistenteActa, PreguntaActa, QuorumActa, VotoActa};
+    use application::puertos::actas::{
+        AsistenteActa, AutorizacionActa, PreguntaActa, QuorumActa, VotoActa,
+    };
     use rust_decimal::Decimal;
 
     use application::puertos::actas::FilaFirma;
@@ -238,6 +240,20 @@ mod tests {
                 entrada: "2027-03-15 18:55".into(),
                 salidas: vec!["2027-03-15 20:00 (se retiro)".into()],
             }],
+            autorizaciones: vec![
+                AutorizacionActa {
+                    hora: "2027-03-15 19:30".into(),
+                    motivo: "Reapertura del registro".into(),
+                    autorizado_por: "Luis Mora, administrador".into(),
+                    comentario: None,
+                },
+                AutorizacionActa {
+                    hora: "2027-03-15 19:45".into(),
+                    motivo: "Ingreso tardío de Ana Pérez".into(),
+                    autorizado_por: "Eva Ruiz, presidenta".into(),
+                    comentario: Some("Venía en camino".into()),
+                },
+            ],
             morosos: vec!["T1-301".into()],
             efecto_mora: "sin voto".into(),
             preguntas: vec![PreguntaActa {

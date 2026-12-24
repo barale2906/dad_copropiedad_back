@@ -66,6 +66,15 @@
   )).flatten()
 )
 
+#if d.autorizaciones.len() > 0 [
+  == Autorizaciones de ingreso con el registro cerrado
+  #table(
+    columns: (auto, 1fr, 1fr, 1fr),
+    [*Hora*], [*Autorización*], [*Autorizó*], [*Comentario*],
+    ..d.autorizaciones.map(a => (a.hora, a.motivo, a.autorizado_por, o(a.comentario))).flatten()
+  )
+]
+
 #if d.morosos.len() > 0 [
   *Bienes en el listado de morosos* (efecto: #d.efecto_mora): #d.morosos.join(", ")
 ]
@@ -84,12 +93,16 @@
     (#e.total.unidades bienes).
     #table(
       columns: (1fr, auto, auto, auto, auto, auto),
-      [*Opción*], [*Coeficiente*], [*% coef.*], [*Bienes*], [*% bienes*], [*Cupos*],
+      [*Opción*], [*Suma de coeficientes*], [*Participación por coef.*], [*Bienes*], [*Participación por bienes*], [*Cupos*],
       ..e.opciones.map(x => (
         x.texto, str(x.votos.coeficiente), str(x.porcentaje_coeficiente) + " %",
         str(x.votos.unidades), str(x.porcentaje_unidades) + " %", o(x.cupos),
-      )).flatten()
+      )).flatten(),
+      [Abstención], str(e.abstencion.conteo.coeficiente),
+      str(e.abstencion.porcentaje_coeficiente) + " %", str(e.abstencion.conteo.unidades),
+      str(e.abstencion.porcentaje_unidades) + " %", o(none),
     )
+    #text(8pt)[La participación es el porcentaje de cada respuesta sobre los bienes habilitados.]
   ]
   #if p.elegidos.len() > 0 [*Elegidos:* #p.elegidos.join(", ")]
   #if p.detalle.len() > 0 [

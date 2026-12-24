@@ -448,7 +448,7 @@ where
     }
 }
 
-/// Opciones elegidas en un texto libre: números («1», «1,3») o «sí»/«no»/«abstención».
+/// Opciones elegidas en un texto libre: números («1», «1,3») o «sí»/«no».
 pub fn opciones_de_texto(p: &PreguntaGuardada, t: &str) -> Option<Vec<OpcionId>> {
     let t = t.trim().to_lowercase();
     let por_texto = |buscado: &[&str]| {
@@ -461,7 +461,6 @@ pub fn opciones_de_texto(p: &PreguntaGuardada, t: &str) -> Option<Vec<OpcionId>>
     match t.as_str() {
         "si" | "sí" => return por_texto(&["sí", "si"]),
         "no" => return por_texto(&["no"]),
-        "abstencion" | "abstención" => return por_texto(&["abstención", "abstencion"]),
         _ => {}
     }
     let numeros: Option<Vec<u16>> = t

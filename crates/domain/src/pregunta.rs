@@ -64,7 +64,8 @@ impl EstadoPregunta {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TipoPregunta {
-    /// «Sí» (opción 1), «No» y, si se configura, «Abstención».
+    /// «Sí» (opción 1) y «No». La abstención no es una opción: la calcula el
+    /// [`Escrutinio`](crate::Escrutinio).
     SiNo,
     SeleccionUnica,
     /// Hasta `max_selecciones` opciones; cada una se decide por separado.
@@ -161,7 +162,7 @@ pub struct Pregunta {
 }
 
 /// Textos de las opciones de una pregunta sí/no.
-pub const TEXTOS_SI_NO: [&str; 3] = ["Sí", "No", "Abstención"];
+pub const TEXTOS_SI_NO: [&str; 2] = ["Sí", "No"];
 
 impl Pregunta {
     /// Única forma de obtener una [`PreguntaAbierta`].
@@ -204,8 +205,8 @@ impl Pregunta {
             return invalido("el voto en blanco solo aplica en elecciones");
         }
         match self.tipo {
-            TipoPregunta::SiNo if !(2..=3).contains(&self.opciones.len()) => {
-                invalido("sí/no lleva «Sí», «No» y opcionalmente «Abstención»")
+            TipoPregunta::SiNo if self.opciones.len() != 2 => {
+                invalido("sí/no lleva solo «Sí» y «No»: la abstención se calcula")
             }
             TipoPregunta::SeleccionMultiple
                 if self.max_selecciones < 2 || usize::from(self.max_selecciones) > validas =>
@@ -366,6 +367,12 @@ pub(crate) mod tests {
         let mut blanco = pregunta(TipoPregunta::SeleccionUnica, &["A", "B"], Borrador);
         blanco.opciones[1].en_blanco = true;
         assert!(blanco.validar_definicion().is_err());
+    }
+
+    #[test]
+    fn si_no_no_admite_la_abstencion_como_opcion() {
+        let p = pregunta(TipoPregunta::SiNo, &["Sí", "No", "Abstención"], Borrador);
+        assert!(p.validar_definicion().is_err());
     }
 
     #[test]

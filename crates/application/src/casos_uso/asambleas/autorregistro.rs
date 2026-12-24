@@ -17,9 +17,9 @@
 
 use chrono::{DateTime, Utc};
 use domain::{
-    ArchivoId, AutorregistroId, BienPrivadoId, DireccionCorreo, EstadoAutorregistro, EstadoReunion,
-    Modalidad, Permiso, ResultadoIntento, ReunionId, TenantId, importacion::Documento,
-    registro_asamblea::digitos_codigo,
+    ArchivoId, AutorizacionRegistro, AutorregistroId, BienPrivadoId, DireccionCorreo,
+    EstadoAutorregistro, EstadoReunion, Modalidad, Permiso, ResultadoIntento, ReunionId, TenantId,
+    importacion::Documento, registro_asamblea::digitos_codigo,
 };
 
 use super::{
@@ -630,7 +630,7 @@ where
 }
 
 /// Lo que la mesa decide al aprobar un autorregistro.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AprobacionAutorregistro {
     /// Foto o PDF del poder, cuando la persona entra como apoderado.
     pub soporte: Option<ArchivoId>,
@@ -641,9 +641,9 @@ pub struct AprobacionAutorregistro {
     /// (no hay papeleta por entrar). En una presencial se asume siempre; en una mixta la mesa lo
     /// elige (quien se conecta sigue entrando con su papeleta); una virtual no tiene sala.
     pub en_sala: bool,
-    /// Con el registro cerrado, lo abre un momento para esta persona (asistente tardío); exige
+    /// Con el registro cerrado, quién autorizó que esta persona entre (asistente tardío); exige
     /// `asambleas.conducir`.
-    pub autorizar_tardio: bool,
+    pub autorizacion_tardio: Option<AutorizacionRegistro>,
 }
 
 /// Aprueba un autorregistro: crea al asistente (como propietario si el documento es el del
@@ -751,7 +751,7 @@ where
             } else {
                 domain::MetodoRegistro::Prerregistro
             },
-            autorizar_tardio: aprobacion.autorizar_tardio,
+            autorizacion_tardio: aprobacion.autorizacion_tardio,
         },
     )
     .await?;

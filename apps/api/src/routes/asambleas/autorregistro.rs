@@ -412,10 +412,9 @@ pub struct AprobacionPeticion {
     /// mesa lo elige; en una virtual se rechaza (`validacion`).
     #[serde(default)]
     pub en_sala: bool,
-    /// Con el registro cerrado, la mesa (con `asambleas.conducir`) lo abre un momento para esta
-    /// persona: queda como asistente tardío con el nombre de quien lo aprobó.
-    #[serde(default)]
-    pub autorizar_tardio: bool,
+    /// Con el registro cerrado, quién autoriza que esta persona entre: la mesa (con
+    /// `asambleas.conducir`) le abre el registro un momento y queda como asistente tardío.
+    pub autorizacion_tardio: Option<super::dto::AutorizacionRegistroPeticion>,
 }
 
 /// Aprueba el autorregistro y crea al asistente. Con la asamblea abierta le sale la confirmación
@@ -431,8 +430,8 @@ pub struct AprobacionPeticion {
     responses(
         (status = OK, description = "Asistente creado", body = RegistroRespuesta),
         (status = CONFLICT, description = "Ya resuelto, el bien lo representa otro asistente o el apoderado supera los límites (`conflicto`)", body = ErrorRespuesta),
-        (status = UNPROCESSABLE_ENTITY, description = "Falta el soporte del poder (`validacion`)", body = ErrorRespuesta),
-        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Falta el soporte del poder o la autorización no dice quién autoriza (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.registrar` (o `asambleas.conducir` con `autorizacion_tardio`) (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
 pub async fn aprobar(
@@ -451,7 +450,7 @@ pub async fn aprobar(
             soporte: p.soporte_archivo_id.map(ArchivoId::from_uuid),
             soporte_aparte: p.soporte_aparte,
             en_sala: p.en_sala,
-            autorizar_tardio: p.autorizar_tardio,
+            autorizacion_tardio: p.autorizacion_tardio.map(TryInto::try_into).transpose()?,
         },
         state.url_web.as_deref(),
     )

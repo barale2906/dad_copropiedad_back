@@ -82,11 +82,9 @@ pub struct PreguntaPeticion {
     /// `presidente_asamblea`, `secretario_asamblea`, `comision_verificadora`).
     #[schema(value_type = Option<crate::esquemas::CargoEleccion>)]
     pub cargo: Option<CargoEleccion>,
-    /// En sí/no se puede omitir (se usan «Sí», «No» y «Abstención» si `con_abstencion`).
+    /// En sí/no se omite: son «Sí» y «No». La abstención no es una opción, se calcula.
     #[serde(default)]
     pub opciones: Vec<OpcionPeticion>,
-    #[serde(default)]
-    pub con_abstencion: bool,
     pub punto_id: Option<Uuid>,
     /// Segundos; `0` = sin temporizador; omitido = el de la reunión.
     pub temporizador_segundos: Option<u32>,
@@ -115,7 +113,6 @@ impl PreguntaPeticion {
                     candidatos: o.candidatos.into_iter().map(PersonaId::from_uuid).collect(),
                 })
                 .collect(),
-            con_abstencion: self.con_abstencion,
             punto_id: self.punto_id.map(PuntoOrdenId::from_uuid),
             temporizador_segundos: self.temporizador_segundos,
         })

@@ -9,8 +9,8 @@ use application::{
     puertos::{
         RepositorioAsambleas, RepositorioLineasWhatsapp,
         asambleas::{
-            AcuseEntrega, AsistenciaTelefono, Asistente, AsistenteNuevo, Autorregistro,
-            AutorregistroNuevo, AutorregistroPendiente, BienDeAsistente, BienPadron,
+            AcuseEntrega, AsistenciaTelefono, Asistente, AsistenteNuevo, AutorizacionGuardada,
+            Autorregistro, AutorregistroNuevo, AutorregistroPendiente, BienDeAsistente, BienPadron,
             BienParaPadron, BienPresente, CanalConvocatoria, CoincidenciaMesa,
             ConfiguracionReunion, ConteoVotos, DetalleVoto, DirectorioAsambleas, DocumentoReunion,
             EnvioConvocatoria, EstadoLinea, FotoQuorum, LineaWhatsapp, MensajesLinea, OrigenVideo,
@@ -21,13 +21,14 @@ use application::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::{
-    ArchivoId, AsistenteId, AutorregistroId, BaseComputo, BienPrivadoId, CalidadRepresentacion,
-    Canal, CargoEleccion, CodigoRotulo, Coeficiente, Conteo, Convocatoria, CuentaId, DominioError,
-    EfectoMora, Escrutinio, EstadoActa, EstadoAutorregistro, EstadoCodigo, EstadoPoder,
-    EstadoPregunta, EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum,
-    MotivoSalida, OpcionId, OpcionPregunta, PersonaId, PoderId, Pregunta, PreguntaId, PresenciaId,
-    PuntoOrdenId, QuorumReunion, ReglaMayoria, ReunionId, TenantId, TipoDocumentoReunion,
-    TipoPregunta, TipoReunion, TipoVoto, VideoReunionId, VotoEmitido, VotosOpcion,
+    ArchivoId, AsistenteId, AutorizacionRegistro, AutorizacionRegistroId, AutorregistroId,
+    BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal, CargoEleccion, CodigoRotulo,
+    Coeficiente, Conteo, Convocatoria, CuentaId, DominioError, EfectoMora, Escrutinio, EstadoActa,
+    EstadoAutorregistro, EstadoCodigo, EstadoPoder, EstadoPregunta, EstadoPunto, EstadoReunion,
+    MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId, OpcionPregunta, PersonaId,
+    PoderId, Pregunta, PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReglaMayoria,
+    ReunionId, TenantId, TipoDocumentoReunion, TipoPregunta, TipoReunion, TipoVoto, VideoReunionId,
+    VotoEmitido, VotosOpcion,
 };
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use sqlx::PgPool;
@@ -237,7 +238,9 @@ fn armar_pregunta(
         .resultado
         .map(serde_json::from_value::<Escrutinio>)
         .transpose()
-        .map_err(AppError::infra)?;
+        .map_err(AppError::infra)?
+        // Los guardados antes de calcular la abstención la traían como opción.
+        .map(Escrutinio::con_abstencion_calculada);
     Ok(PreguntaGuardada {
         pregunta: Pregunta {
             id: PreguntaId::from_uuid(f.id),
@@ -292,7 +295,8 @@ struct FilaAsistente {
     ultima_actividad_en: DateTime<Utc>,
     tardio_en: Option<DateTime<Utc>>,
     tardio_aprobado_por: Option<Uuid>,
-    tardio_aprobado_por_nombre: Option<String>,
+    tardio_autorizado_por: Option<String>,
+    tardio_comentario: Option<String>,
     presente: bool,
     rotulo: Option<String>,
 }
@@ -319,13 +323,16 @@ impl TransaccionPg {
                                COALESCE((SELECT max(x.desde) FROM asistente_bienes x
                                          WHERE x.asistente_id = a.id), a.creado_en))
                           AS "ultima_actividad_en!",
-                      nombre_de_cuenta_de_entidad(a.tardio_aprobado_por) AS tardio_aprobado_por_nombre,
+                      COALESCE(au.autorizado_por, nombre_de_cuenta_de_entidad(a.tardio_aprobado_por))
+                          AS tardio_autorizado_por,
+                      au.comentario AS "tardio_comentario?",
                       EXISTS (SELECT 1 FROM asistente_presencias x
                               WHERE x.asistente_id = a.id AND x.salida_en IS NULL) AS "presente!",
                       (SELECT r.codigo FROM rotulos r
                        WHERE r.asistente_id = a.id AND r.liberado_en IS NULL) AS rotulo
                FROM asistentes a
                JOIN personas p ON p.tenant_id = a.tenant_id AND p.id = a.persona_id
+               LEFT JOIN autorizaciones_registro au ON au.asistente_id = a.id
                WHERE ($1::uuid IS NULL OR a.reunion_id = $1)
                  AND ($2::uuid IS NULL OR a.id = $2)
                  AND ($3::uuid IS NULL OR a.persona_id = $3)
@@ -380,8 +387,9 @@ impl TransaccionPg {
                     creado_en: a.creado_en,
                     ultima_actividad_en: a.ultima_actividad_en,
                     tardio_en: a.tardio_en,
-                    tardio_aprobado_por: a.tardio_aprobado_por.map(CuentaId::from_uuid),
-                    tardio_aprobado_por_nombre: a.tardio_aprobado_por_nombre,
+                    tardio_registrado_por: a.tardio_aprobado_por.map(CuentaId::from_uuid),
+                    tardio_autorizado_por: a.tardio_autorizado_por,
+                    tardio_comentario: a.tardio_comentario,
                     presente: a.presente,
                     rotulo: a.rotulo.as_deref().map(CodigoRotulo::new).transpose()?,
                     bienes: bienes
@@ -1534,18 +1542,68 @@ impl RepositorioAsambleas for TransaccionPg {
         Ok(())
     }
 
+    async fn guardar_autorizacion_registro(&mut self, a: &AutorizacionGuardada) -> AppResult<()> {
+        sqlx::query!(
+            "INSERT INTO autorizaciones_registro (id, tenant_id, reunion_id, asistente_id,
+                 autorizado_por, comentario, registrada_por, registrada_en)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            a.id.as_uuid(),
+            self.ctx.tenant_id.as_uuid(),
+            a.reunion_id.as_uuid(),
+            a.asistente_id.map(AsistenteId::as_uuid),
+            a.autorizacion.autorizado_por(),
+            a.autorizacion.comentario(),
+            a.registrada_por.map(CuentaId::as_uuid),
+            a.registrada_en,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?;
+        Ok(())
+    }
+
+    async fn autorizaciones_registro(
+        &mut self,
+        reunion: ReunionId,
+    ) -> AppResult<Vec<AutorizacionGuardada>> {
+        sqlx::query!(
+            "SELECT id, asistente_id, autorizado_por, comentario, registrada_por, registrada_en
+             FROM autorizaciones_registro WHERE reunion_id = $1
+             ORDER BY registrada_en DESC, id DESC",
+            reunion.as_uuid()
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(AppError::infra)?
+        .into_iter()
+        .map(|f| {
+            Ok(AutorizacionGuardada {
+                id: AutorizacionRegistroId::from_uuid(f.id),
+                reunion_id: reunion,
+                asistente_id: f.asistente_id.map(AsistenteId::from_uuid),
+                autorizacion: AutorizacionRegistro::new(
+                    &f.autorizado_por,
+                    f.comentario.as_deref(),
+                )?,
+                registrada_por: f.registrada_por.map(CuentaId::from_uuid),
+                registrada_en: f.registrada_en,
+            })
+        })
+        .collect()
+    }
+
     async fn marcar_asistente_tardio(
         &mut self,
         id: AsistenteId,
         en: DateTime<Utc>,
-        aprobado_por: Option<CuentaId>,
+        registrado_por: Option<CuentaId>,
     ) -> AppResult<()> {
         sqlx::query!(
             "UPDATE asistentes SET tardio_en = $2, tardio_aprobado_por = $3
              WHERE id = $1 AND tardio_en IS NULL",
             id.as_uuid(),
             en,
-            aprobado_por.map(CuentaId::as_uuid),
+            registrado_por.map(CuentaId::as_uuid),
         )
         .execute(&mut *self.tx)
         .await

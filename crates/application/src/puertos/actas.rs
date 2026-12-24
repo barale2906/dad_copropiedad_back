@@ -38,6 +38,16 @@ pub struct AsistenteActa {
     pub salidas: Vec<String>,
 }
 
+/// Quién autorizó recibir gente después de cerrar el registro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutorizacionActa {
+    pub hora: String,
+    /// `Reapertura del registro` o `Ingreso tardío de <asistente>`.
+    pub motivo: String,
+    pub autorizado_por: String,
+    pub comentario: Option<String>,
+}
+
 /// Una fila del detalle nominal (bien → opción).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VotoActa {
@@ -82,6 +92,8 @@ pub struct DatosActa {
     pub orden_del_dia: Vec<String>,
     pub quorum: Vec<QuorumActa>,
     pub asistentes: Vec<AsistenteActa>,
+    /// Reaperturas del registro e ingresos tardíos, en orden cronológico.
+    pub autorizaciones: Vec<AutorizacionActa>,
     pub morosos: Vec<String>,
     pub efecto_mora: String,
     pub preguntas: Vec<PreguntaActa>,

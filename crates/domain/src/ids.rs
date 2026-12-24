@@ -99,6 +99,11 @@ id_entidad!(
     Uuid::now_v7
 );
 id_entidad!(
+    /// Autorización para reabrir el registro de una asamblea o dejar entrar a un tardío.
+    AutorizacionRegistroId,
+    Uuid::now_v7
+);
+id_entidad!(
     /// Poder con el que un apoderado representa un bien privado en una reunión.
     PoderId,
     Uuid::now_v7
