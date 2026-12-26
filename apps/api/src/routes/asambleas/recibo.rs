@@ -1,20 +1,22 @@
-//! Recibo de la convocatoria por correo (`/recibo-convocatoria`, sin sesión): el token del
-//! enlace personal que trae el correo, en la cabecera `X-Recibo`, es la credencial. El correo
-//! no tiene acuse de lectura; confirmar aquí es la prueba de que la persona la recibió.
+//! Página personal de la convocatoria (`/recibo-convocatoria`, sin sesión): el token del único
+//! enlace que trae el correo (o el WhatsApp), en la cabecera `X-Recibo`, es la credencial. El
+//! correo no tiene acuse de lectura; confirmar aquí es la prueba de que la persona la recibió.
+//! Trae además sus inmuebles con el código de registro, para registrarse en la misma pantalla.
 //!
 //! La web abre el enlace con `GET` (que no cambia nada, para que los escáneres de correo no
 //! confirmen por la persona) y confirma con `POST` cuando la persona pulsa el botón.
 
 use application::{
-    casos_uso::asambleas::reuniones::{self as uc, ReciboDeConvocatoria},
+    casos_uso::asambleas::reuniones::{self as uc, BienDeConvocatoria, ReciboDeConvocatoria},
     puertos::RelojSistema,
 };
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use domain::{Modalidad, TipoReunion};
+use domain::{EstadoAutorregistro, Modalidad, TipoReunion};
 use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
+use uuid::Uuid;
 
 use crate::{
     error::{ApiResult, ErrorRespuesta},
@@ -29,9 +31,36 @@ pub fn rutas() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(ver, confirmar))
 }
 
-/// Lo que ve la persona al abrir el enlace del correo.
+/// Inmueble de quien abre el enlace, con lo que necesita para registrarse sin escribir códigos.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BienConvocatoriaRespuesta {
+    #[schema(example = "T1-1101")]
+    pub codigo_bien: String,
+    /// Código de registro vigente: se envía en `POST …/autorregistro` y `…/autorregistro/estado`.
+    #[schema(example = "1025")]
+    pub codigo_registro: String,
+    /// Estado de su registro adelantado; `null` si no hay.
+    #[schema(value_type = Option<crate::esquemas::EstadoAutorregistro>)]
+    pub registro: Option<EstadoAutorregistro>,
+    /// Ya lo representa un asistente (lo registró la mesa o se aprobó su registro).
+    pub representado: bool,
+}
+
+impl From<BienDeConvocatoria> for BienConvocatoriaRespuesta {
+    fn from(b: BienDeConvocatoria) -> Self {
+        Self {
+            codigo_bien: b.codigo_bien,
+            codigo_registro: b.codigo_registro,
+            registro: b.registro,
+            representado: b.representado,
+        }
+    }
+}
+
+/// Lo que ve la persona al abrir su enlace personal.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReciboConvocatoriaRespuesta {
+    pub reunion_id: Uuid,
     /// Copropiedad que convoca.
     pub copropiedad: String,
     pub titulo: String,
@@ -41,28 +70,32 @@ pub struct ReciboConvocatoriaRespuesta {
     pub modalidad: Modalidad,
     pub fecha_programada: DateTime<Utc>,
     pub lugar: Option<String>,
-    /// Enlace de la reunión virtual, si la hay.
-    pub enlace_video: Option<String>,
     /// Cuándo confirmó que recibió la convocatoria; `null` si todavía no.
     pub recibido_en: Option<DateTime<Utc>>,
+    /// Si todavía puede adelantar el registro.
+    pub acepta_registro: bool,
+    /// Los inmuebles que representa en el padrón (vacío en una consulta por escrito).
+    pub bienes: Vec<BienConvocatoriaRespuesta>,
 }
 
 impl From<ReciboDeConvocatoria> for ReciboConvocatoriaRespuesta {
     fn from(r: ReciboDeConvocatoria) -> Self {
         Self {
+            reunion_id: r.reunion.id.as_uuid(),
             copropiedad: r.copropiedad,
             titulo: r.reunion.titulo,
             tipo: r.reunion.tipo,
             modalidad: r.reunion.modalidad,
             fecha_programada: r.reunion.fecha_programada,
             lugar: r.reunion.lugar,
-            enlace_video: r.reunion.enlace_video,
             recibido_en: r.recibido_en,
+            acepta_registro: r.acepta_registro,
+            bienes: r.bienes.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-/// La convocatoria a la que corresponde el enlace del correo y si ya se confirmó.
+/// La convocatoria del enlace personal, si ya se confirmó y los inmuebles por registrar.
 #[utoipa::path(
     operation_id = "ver_recibo_convocatoria",
     get,
@@ -70,7 +103,7 @@ impl From<ReciboDeConvocatoria> for ReciboConvocatoriaRespuesta {
     tag = ETIQUETA_ASAMBLEAS,
     params(
         ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
-        ("X-Recibo" = String, Header, description = "Token del enlace personal del correo"),
+        ("X-Recibo" = String, Header, description = "Token del enlace personal (correo o WhatsApp)"),
     ),
     responses(
         (status = OK, description = "Convocatoria del enlace", body = ReciboConvocatoriaRespuesta),
@@ -95,7 +128,7 @@ pub async fn ver(
     tag = ETIQUETA_ASAMBLEAS,
     params(
         ("copropiedad_id" = Uuid, Path, description = "Copropiedad"),
-        ("X-Recibo" = String, Header, description = "Token del enlace personal del correo"),
+        ("X-Recibo" = String, Header, description = "Token del enlace personal (correo o WhatsApp)"),
     ),
     responses(
         (status = OK, description = "Recibo confirmado", body = ReciboConvocatoriaRespuesta),

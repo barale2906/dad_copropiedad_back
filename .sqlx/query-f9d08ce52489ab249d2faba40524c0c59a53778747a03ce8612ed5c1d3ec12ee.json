@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,\n                      a.documento, a.telefono, a.correo, a.estado, a.creado_en, a.resuelto_en,\n                      a.resuelto_por, a.motivo, a.asistente_id,\n                      (a.notificado_en IS NOT NULL) AS \"notificado!\"\n               FROM autorregistros_asamblea a\n               JOIN bienes_privados b ON b.tenant_id = a.tenant_id AND b.id = a.bien_privado_id\n               WHERE a.reunion_id = $1\n               ORDER BY a.creado_en DESC, a.id DESC",
+  "query": "SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,\n                      a.documento, a.telefono, a.correo, a.asistencia, a.estado, a.creado_en, a.resuelto_en,\n                      a.resuelto_por, a.motivo, a.asistente_id,\n                      (a.notificado_en IS NOT NULL) AS \"notificado!\"\n               FROM autorregistros_asamblea a\n               JOIN bienes_privados b ON b.tenant_id = a.tenant_id AND b.id = a.bien_privado_id\n               WHERE a.reunion_id = $1\n               ORDER BY a.creado_en DESC, a.id DESC",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "asistencia",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "autorregistros_asamblea",
+            "name": "asistencia"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "estado",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "creado_en",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "resuelto_en",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "resuelto_por",
         "type_info": "Uuid",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "motivo",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "asistente_id",
         "type_info": "Uuid",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "notificado!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -178,6 +189,7 @@
       false,
       true,
       true,
+      true,
       false,
       false,
       true,
@@ -187,5 +199,5 @@
       null
     ]
   },
-  "hash": "7b7cfd415158217973a168b8e1897c2c856da610e83924cbbb4dfc01dd7f6b0f"
+  "hash": "f9d08ce52489ab249d2faba40524c0c59a53778747a03ce8612ed5c1d3ec12ee"
 }

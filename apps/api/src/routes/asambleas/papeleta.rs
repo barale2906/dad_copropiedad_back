@@ -46,7 +46,8 @@ pub struct PapeletaRespuesta {
     pub preguntas_abiertas: Vec<PreguntaPapeletaRespuesta>,
 }
 
-/// Papeleta: reunión, asistente con sus bienes y preguntas abiertas.
+/// Papeleta: reunión, asistente con sus bienes y preguntas abiertas. `reunion.enlace_video` es
+/// `null` hasta que la persona registra su ingreso.
 #[utoipa::path(
     operation_id = "ver_papeleta",
     get,

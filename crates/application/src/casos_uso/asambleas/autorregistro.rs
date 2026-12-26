@@ -18,8 +18,8 @@
 use chrono::{DateTime, Utc};
 use domain::{
     ArchivoId, AutorizacionRegistro, AutorregistroId, BienPrivadoId, DireccionCorreo,
-    EstadoAutorregistro, EstadoReunion, Modalidad, Permiso, ResultadoIntento, ReunionId, TenantId,
-    importacion::Documento, registro_asamblea::digitos_codigo,
+    EstadoAutorregistro, EstadoReunion, FormaAsistencia, Modalidad, Permiso, ResultadoIntento,
+    ReunionId, TenantId, importacion::Documento, registro_asamblea::digitos_codigo,
 };
 
 use super::{
@@ -73,7 +73,7 @@ fn admite_autorregistro(r: &Reunion) -> bool {
 }
 
 /// Estados en los que se puede enviar el autorregistro (desde la convocatoria hasta el cierre).
-fn acepta_autorregistro(r: &Reunion) -> bool {
+pub(super) fn acepta_autorregistro(r: &Reunion) -> bool {
     admite_autorregistro(r) && (r.estado == EstadoReunion::Convocada || r.estado.admite_registro())
 }
 
@@ -315,6 +315,9 @@ pub struct SolicitudAutorregistro {
     /// Celular. Con el correo, al menos uno de los dos.
     pub telefono: Option<String>,
     pub correo: Option<String>,
+    /// Si irá al salón o se conectará. Obligatoria solo en una mixta; en las demás la fija la
+    /// modalidad.
+    pub asistencia: Option<FormaAsistencia>,
 }
 
 /// Nombre, documento y contacto ya validados y normalizados de quien se registra.
@@ -418,6 +421,7 @@ async fn verificar_codigo<T: TxAsambleas>(
 ///
 /// - [`AppError::Validacion`] si el inmueble o el código no son válidos (mismo mensaje para
 ///   ambos), o faltan datos (nombre, documento, celular o correo).
+/// - [`AppError::Dominio`] si la asamblea es mixta y no dice cómo asistirá.
 /// - [`AppError::DemasiadosIntentos`] con el bien bloqueado por tres fallos seguidos.
 /// - [`AppError::Conflicto`] si la asamblea es una consulta por escrito, ya cerró, o el inmueble ya
 ///   tiene un registro.
@@ -450,6 +454,7 @@ where
             "esta asamblea no recibe registros por este medio".into(),
         ));
     }
+    let asistencia = FormaAsistencia::resolver(r.modalidad, s.asistencia)?;
     let bien = match verificar_codigo(&mut tx, r.id, &s.codigo_bien, &s.codigo, ahora).await? {
         Verificacion::Valido(b) => b,
         Verificacion::Fallido(e) => {
@@ -480,6 +485,7 @@ where
         documento,
         telefono,
         correo,
+        asistencia,
         creado_en: ahora,
     };
     tx.insertar_autorregistro(&nuevo).await?;
@@ -489,7 +495,8 @@ where
                 DetalleAuditoria::vacio()
                     .con("reunion_id", r.id.as_uuid().to_string())?
                     .con("con_whatsapp", nuevo.telefono.is_some())?
-                    .con("con_buzon", nuevo.correo.is_some())?,
+                    .con("con_buzon", nuevo.correo.is_some())?
+                    .con("asistencia", asistencia.as_str())?,
             ),
     )
     .await?;
@@ -928,12 +935,11 @@ async fn avisar_aprobacion<T: TxAsambleas>(
         .ficha()
         .await?
         .ok_or(AppError::NoEncontrado("copropiedad"))?;
-    let texto = format!(
-        "{}\n\nLa mesa aprobó su registro para «{}» (inmueble {}).\n\nPara entrar a la asamblea y votar, abra esta página y escriba el inmueble y su código de registro:\n{}\n",
-        ficha.nombre,
-        r.titulo,
-        a.codigo_bien,
-        enlace_registro(web, ctx.tenant_id, r.id)
+    let (texto, html) = super::correo::registro_aprobado(
+        &ficha.nombre,
+        r,
+        &a.codigo_bien,
+        &enlace_registro(web, ctx.tenant_id, r.id),
     );
     let evento = EventoSaliente {
         prioridad: PrioridadSalida::Confirmacion,
@@ -942,7 +948,7 @@ async fn avisar_aprobacion<T: TxAsambleas>(
             para,
             asunto: format!("Registro aprobado: {} — {}", r.titulo, ficha.nombre),
             texto,
-            html: None,
+            html: Some(html),
             adjuntos: Vec::new(),
         }),
     };

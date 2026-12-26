@@ -174,13 +174,27 @@ aprobadas en Meta y una URL pública que apunte a `:8081` (un túnel como `cloud
 en desarrollo) registrada como webhook `/webhook/whatsapp`. Los correos **sí** funcionan en local
 con Mailpit.
 
-Las asambleas virtuales y mixtas mandan en el correo de la convocatoria los códigos de registro y el
-enlace `…/registro-asamblea/<copropiedad>/<reunión>`: ese enlace se arma con `WEB_URL_PUBLICA` (sin
-ella el correo sale sin enlace pero con los códigos). Para probarlo en local, convoque una asamblea
-mixta y lea el correo en Mailpit; la página pública es la del front y no exige sesión. La migración
+**Convocatoria de una asamblea por WhatsApp**, paso a paso:
+
+1. En Meta, cree y apruebe la plantilla `convocatoria_asamblea` (idioma `es`, cuerpo con cuatro
+   parámetros: copropiedad, título, fecha y lugar; en el cuarto va además el enlace personal).
+2. En la aplicación, *Plataforma → WhatsApp*, registre la línea con su `phone_number_id`. Sin una
+   línea activa no sale ninguna plantilla, aunque el chat responda.
+3. Ponga su celular en la persona **representante** de un bien. Con el número de prueba de Meta,
+   agréguelo también a los destinatarios permitidos.
+4. `WEB_URL_PUBLICA` debe abrir desde el celular (`localhost` no sirve); reinicie la API al cambiarla.
+5. Convoque, o reenvíe la convocatoria, con «WhatsApp» marcado y revise las constancias. El mensaje
+   sale a **todos** los representantes con celular: use una copropiedad de prueba.
+
+El correo de la convocatoria (y la plantilla) lleva **un solo enlace**, `…/recibido/<copropiedad>#t=…`,
+armado con `WEB_URL_PUBLICA` (sin ella sale sin enlace, con los códigos): confirmar, registrarse y
+entrar a la asamblea en la misma página. Una virtual o mixta no se convoca sin el enlace de la
+videollamada, que cada persona ve al registrar su ingreso. Para probarlo en local, convoque una
+asamblea mixta y lea el correo en Mailpit; la página es la del front y no exige sesión. La migración
 `…490_codigos_y_autorregistro_asamblea` crea `codigos_registro` y `autorregistros_asamblea`.
 `…500_registro_cerrado_y_asistentes_tardios` agrega el cierre del registro (`reuniones.registro_cerrado_en`), la marca de
 asistente tardío y la función `nombre_de_cuenta_de_entidad`; tras actualizar, aplique `make migrar` y reinicie la API.
+`…570_forma_asistencia_autorregistro` guarda si quien se registra irá al salón o se conectará.
 `…550_autorizaciones_registro` guarda quién autoriza reabrir el registro o un ingreso tardío. El contrato cambia
 (`autorizar_tardio` → `autorizacion_tardio`): despliegue la API y el cliente web juntos.
 `…560_abstencion_calculada` quita la opción «Abstención» de las preguntas sí/no sin abrir: ahora se calcula al cerrar.

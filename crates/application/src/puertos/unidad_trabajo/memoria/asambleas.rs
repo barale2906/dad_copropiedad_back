@@ -56,6 +56,7 @@ pub struct VinculoMem {
 pub struct ReciboMem {
     pub reunion: ReunionId,
     pub persona: PersonaId,
+    pub outbox_id: i64,
     pub token_hash: Vec<u8>,
     pub confirmado_en: Option<DateTime<Utc>>,
 }
@@ -533,6 +534,7 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
             documento: a.documento.clone(),
             telefono: a.telefono.clone(),
             correo: a.correo.clone(),
+            asistencia: Some(a.asistencia),
             estado: domain::EstadoAutorregistro::Pendiente,
             creado_en: a.creado_en,
             resuelto_en: None,
@@ -1382,12 +1384,13 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
         &mut self,
         reunion: ReunionId,
         persona: PersonaId,
-        _outbox_id: i64,
+        outbox_id: i64,
         token_hash: &[u8],
     ) -> AppResult<()> {
         self.datos.asambleas.recibos.push(ReciboMem {
             reunion,
             persona,
+            outbox_id,
             token_hash: token_hash.to_vec(),
             confirmado_en: None,
         });
@@ -1448,16 +1451,22 @@ impl RepositorioAsambleas for TransaccionEnMemoria {
                 estado_envio: "pendiente".into(),
                 acuse: None,
                 enviado_en: None,
-                recibido_en: if *c == CanalConvocatoria::Correo {
-                    self.a()
-                        .recibos
-                        .iter()
-                        .filter(|r| r.reunion == reunion && r.persona == *p)
-                        .filter_map(|r| r.confirmado_en)
-                        .min()
-                } else {
-                    None
-                },
+                // Los enlaces de ese canal: confirmar desde el correo no prueba el WhatsApp.
+                recibido_en: self
+                    .a()
+                    .recibos
+                    .iter()
+                    .filter(|r| {
+                        r.reunion == reunion
+                            && r.persona == *p
+                            && self
+                                .a()
+                                .envios
+                                .iter()
+                                .any(|(_, _, canal, o)| canal == c && *o == r.outbox_id)
+                    })
+                    .filter_map(|r| r.confirmado_en)
+                    .min(),
             })
             .collect())
     }

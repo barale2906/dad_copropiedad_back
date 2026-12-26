@@ -14,10 +14,10 @@ use domain::{
     ArchivoId, AsistenteId, AutorizacionRegistro, AutorizacionRegistroId, AutorregistroId,
     BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal, CodigoRotulo, Coeficiente, Conteo,
     Convocatoria, CuentaId, EfectoMora, Escrutinio, EstadoActa, EstadoAutorregistro, EstadoCodigo,
-    EstadoPoder, EstadoPunto, EstadoReunion, MetodoRegistro, Modalidad, MomentoQuorum,
-    MotivoSalida, OpcionId, PersonaId, PoderId, PreguntaId, PresenciaId, PuntoOrdenId,
-    QuorumReunion, ReunionId, TenantId, TipoDocumentoReunion, TipoReunion, VideoReunionId,
-    VotoEmitido, VotosOpcion,
+    EstadoPoder, EstadoPunto, EstadoReunion, FormaAsistencia, MetodoRegistro, Modalidad,
+    MomentoQuorum, MotivoSalida, OpcionId, PersonaId, PoderId, PreguntaId, PresenciaId,
+    PuntoOrdenId, QuorumReunion, ReunionId, TenantId, TipoDocumentoReunion, TipoReunion,
+    VideoReunionId, VotoEmitido, VotosOpcion,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -404,7 +404,7 @@ pub struct EnvioConvocatoria {
 pub struct ReciboRegistrado {
     pub reunion_id: ReunionId,
     pub persona_id: PersonaId,
-    /// `None` mientras no se abra el enlace del correo.
+    /// `None` mientras la persona no confirme.
     pub recibido_en: Option<DateTime<Utc>>,
 }
 
@@ -424,6 +424,8 @@ pub struct Autorregistro {
     pub telefono: Option<String>,
     /// Correo (dato personal).
     pub correo: Option<String>,
+    /// Cómo dijo que asistirá; `None` en los registros anteriores a que se preguntara.
+    pub asistencia: Option<FormaAsistencia>,
     pub estado: EstadoAutorregistro,
     pub creado_en: DateTime<Utc>,
     pub resuelto_en: Option<DateTime<Utc>>,
@@ -447,6 +449,8 @@ pub struct AutorregistroNuevo {
     pub documento: String,
     pub telefono: Option<String>,
     pub correo: Option<String>,
+    /// Cómo asistirá (en el salón o por videollamada).
+    pub asistencia: FormaAsistencia,
     pub creado_en: DateTime<Utc>,
 }
 
@@ -999,7 +1003,8 @@ pub trait RepositorioAsambleas: Send {
         outbox_id: i64,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
-    /// Guarda el enlace de recibido de un correo de convocatoria (solo el hash del token).
+    /// Guarda el enlace personal de un mensaje de convocatoria, correo o WhatsApp (solo el hash
+    /// del token).
     fn registrar_recibo_convocatoria(
         &mut self,
         reunion: ReunionId,

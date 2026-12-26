@@ -225,3 +225,15 @@ inmueble a ese asistente o escribe otro número. Se compara el número ya normal
 del censo o de un registro adelantado, y solo dentro de la misma reunión. No es una restricción de la
 base de datos: hay asistentes anteriores que lo repiten y la consulta por escrito toma los celulares
 del censo; para ellos el botón de voto lleva el asistente.
+
+**2026-12-26: un solo enlace en la convocatoria y videollamada al ingresar.** El correo traía dos
+enlaces (confirmar que se recibió y registrarse) y la gente sigue uno. Queda uno, el personal
+(`/recibido/…#t=`), que en la misma pantalla confirma, registra, muestra el estado y abre la
+papeleta; también va en la plantilla de WhatsApp, dentro del cuarto parámetro para no volver a
+aprobarla. El token ya identifica a la persona, por eso la página trae sus inmuebles con el código
+de registro. El enlace de la videollamada deja de publicarse en mensajes y páginas sin sesión: sin
+él no se convoca una virtual ni una mixta, y se entrega en la papeleta **al registrar el ingreso**,
+de modo que quien está en la videollamada cuenta para el quórum. Como no viaja en los mensajes, se
+puede cambiar después de convocar sin reenviar nada. En una mixta la persona dice al registrarse si
+irá al salón o se conectará; es un dato para la mesa, que decide al aprobar. Riesgo aceptado: quien
+ya entró puede reenviar el enlace de la videollamada; el voto y el quórum no dependen de ella.

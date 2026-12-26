@@ -1177,6 +1177,7 @@ async fn la_rotacion_cuenta_solo_mensajes_de_servicio_y_los_avisos_rotan_igual(d
 async fn mixta_convocada(u: &UnidadDeTrabajoPg, p: &Ph) -> Reunion {
     let mut n = nueva();
     n.modalidad = Modalidad::Mixta;
+    n.enlace_video = Some("https://meet.example/abc".into());
     let r = crear_reunion(u, &RelojSistema, &p.ctx, n)
         .await
         .expect("crea");
@@ -1201,6 +1202,7 @@ fn solicitud(r: &Reunion, codigo_bien: &str, codigo: &str) -> SolicitudAutorregi
         documento: "123456".into(),
         telefono: Some("3001234567".into()),
         correo: None,
+        asistencia: Some(domain::FormaAsistencia::Videollamada),
     }
 }
 

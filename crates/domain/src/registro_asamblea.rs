@@ -9,7 +9,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::DominioError;
+use crate::{DominioError, Modalidad};
 
 /// Fallos seguidos que bloquean el código de un bien.
 pub const MAX_INTENTOS: u32 = 3;
@@ -122,6 +122,40 @@ impl EstadoAutorregistro {
                 desde: self.as_str(),
                 hacia: hacia.as_str(),
             }),
+        }
+    }
+}
+
+/// Cómo asistirá la persona a la asamblea para la que adelanta su registro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormaAsistencia {
+    /// Llega al lugar de la reunión: cuenta para el quórum cuando la mesa la recibe.
+    Salon,
+    /// Se conecta: cuenta para el quórum cuando registra su ingreso con la papeleta.
+    Videollamada,
+}
+
+enum_texto!(FormaAsistencia {
+    Salon => "salon",
+    Videollamada => "videollamada",
+});
+
+impl FormaAsistencia {
+    /// La forma que corresponde a la modalidad: solo en una mixta la elige la persona; en las
+    /// demás se ignora lo que indique.
+    ///
+    /// # Errors
+    ///
+    /// [`DominioError::DatoInvalido`] si la asamblea es mixta y no se eligió.
+    pub fn resolver(modalidad: Modalidad, elegida: Option<Self>) -> Result<Self, DominioError> {
+        match modalidad {
+            Modalidad::Mixta => elegida.ok_or(DominioError::DatoInvalido {
+                campo: "asistencia",
+                regla: "elija si irá al salón o se conectará por videollamada",
+            }),
+            Modalidad::Virtual => Ok(Self::Videollamada),
+            Modalidad::Presencial | Modalidad::Escrita => Ok(Self::Salon),
         }
     }
 }
@@ -300,5 +334,23 @@ mod tests {
         assert!(Aprobado.transicionar(Rechazado).is_err());
         assert!(Rechazado.transicionar(Aprobado).is_err());
         assert!(Pendiente.transicionar(Pendiente).is_err());
+    }
+
+    #[test]
+    fn la_forma_de_asistir_solo_se_elige_en_una_mixta() {
+        use FormaAsistencia::{Salon, Videollamada};
+        assert_eq!(
+            FormaAsistencia::resolver(Modalidad::Mixta, Some(Videollamada)),
+            Ok(Videollamada)
+        );
+        assert!(FormaAsistencia::resolver(Modalidad::Mixta, None).is_err());
+        assert_eq!(
+            FormaAsistencia::resolver(Modalidad::Virtual, Some(Salon)),
+            Ok(Videollamada)
+        );
+        assert_eq!(
+            FormaAsistencia::resolver(Modalidad::Presencial, None),
+            Ok(Salon)
+        );
     }
 }

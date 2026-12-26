@@ -18,7 +18,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
-use domain::{ArchivoId, AutorregistroId, EstadoAutorregistro, Modalidad, ReunionId, TipoReunion};
+use domain::{
+    ArchivoId, AutorregistroId, EstadoAutorregistro, FormaAsistencia, Modalidad, ReunionId,
+    TipoReunion,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -63,8 +66,6 @@ pub struct FichaRegistroRespuesta {
     pub modalidad: Modalidad,
     pub fecha_programada: DateTime<Utc>,
     pub lugar: Option<String>,
-    /// Enlace de la reunión virtual, si la hay.
-    pub enlace_video: Option<String>,
     /// Si todavía se puede enviar un registro (la asamblea está convocada o con registro abierto).
     pub acepta_registro: bool,
 }
@@ -78,7 +79,6 @@ impl From<FichaRegistroPublico> for FichaRegistroRespuesta {
             modalidad: f.reunion.modalidad,
             fecha_programada: f.reunion.fecha_programada,
             lugar: f.reunion.lugar,
-            enlace_video: f.reunion.enlace_video,
             acepta_registro: f.acepta_registro,
         }
     }
@@ -129,6 +129,9 @@ pub struct AutorregistroPeticion {
     #[schema(example = "3001234567")]
     pub telefono: Option<String>,
     pub correo: Option<String>,
+    /// `salon` o `videollamada`. Obligatoria en una asamblea mixta; en las demás se ignora.
+    #[schema(value_type = Option<crate::esquemas::FormaAsistencia>)]
+    pub asistencia: Option<FormaAsistencia>,
 }
 
 /// Lo que se devuelve al registrarse: solo el estado, nunca los datos de otros.
@@ -163,7 +166,7 @@ impl From<Autorregistro> for AutorregistroRespuesta {
     request_body = AutorregistroPeticion,
     responses(
         (status = CREATED, description = "Registro recibido, pendiente de la mesa", body = AutorregistroRespuesta),
-        (status = UNPROCESSABLE_ENTITY, description = "Inmueble o código no válidos (mismo mensaje para ambos) o faltan datos (`validacion`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Inmueble o código no válidos (mismo mensaje para ambos) o faltan datos, como la forma de asistir en una mixta (`validacion`)", body = ErrorRespuesta),
         (status = CONFLICT, description = "La asamblea no recibe registros por este medio o el inmueble ya tiene uno (`conflicto`)", body = ErrorRespuesta),
         (status = TOO_MANY_REQUESTS, description = "Inmueble bloqueado por tres fallos (`demasiados_intentos`) o demasiadas peticiones desde esta IP (`demasiadas_peticiones`)", body = ErrorRespuesta),
     )
@@ -187,6 +190,7 @@ pub async fn autorregistrar(
             documento: p.documento,
             telefono: p.telefono,
             correo: p.correo,
+            asistencia: p.asistencia,
         },
     )
     .await?;
@@ -277,6 +281,9 @@ pub struct FilaAutorregistroRespuesta {
     pub documento: String,
     pub telefono: Option<String>,
     pub correo: Option<String>,
+    /// Cómo dijo que asistirá; la mesa decide al aprobar. `null` en registros antiguos.
+    #[schema(value_type = Option<crate::esquemas::FormaAsistencia>)]
+    pub asistencia: Option<FormaAsistencia>,
     pub creado_en: DateTime<Utc>,
     pub resuelto_en: Option<DateTime<Utc>>,
     /// Motivo con que se rechazó.
@@ -301,6 +308,7 @@ impl From<FilaAutorregistro> for FilaAutorregistroRespuesta {
             documento: a.documento,
             telefono: a.telefono,
             correo: a.correo,
+            asistencia: a.asistencia,
             creado_en: a.creado_en,
             resuelto_en: a.resuelto_en,
             motivo: a.motivo,

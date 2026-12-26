@@ -4,7 +4,7 @@
 > Ante cualquier diferencia manda el contrato. Las convenciones (sesión, errores,
 > paginación, archivos…) están en [guia-frontend.md](guia-frontend.md).
 
-738 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
+739 operaciones. Rutas sin el prefijo `/api/v1`. **Permiso**: el que exige la
 operación según su respuesta 403; en cursiva, la regla cuando no es un permiso (ser el
 titular, la papeleta, el enlace firmado…); vacío = basta la sesión o la credencial.
 **Errores propios**: además de 401 y 404, que imponen la sesión y la entidad. 🔓 = sin
@@ -29,7 +29,7 @@ sesión de persona.
 - [directorio](#directorio) (23): Directorio de comercios y servicios que alcanzan a la copropiedad (por cercanía, municipio o todo el país), con reseñas anónimas de residentes y propietarios; y, en `/plataforma/publicidad`, el catálogo de categorías, los anunciantes, sus fichas y la moderación (plan 08)
 - [mantenimiento](#mantenimiento) (22): Inventario de activos con hoja de vida, planes preventivos, órdenes de trabajo y obligaciones periódicas (módulo `gestion_administrativa`)
 - [importaciones](#importaciones) (16): Importación masiva desde CSV/XLSX con vista previa
-- [asambleas](#asambleas) (73): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
+- [asambleas](#asambleas) (74): Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y constancias, mesa de registro asistido, poderes, morosos, quórum en vivo, preguntas (sí/no, selección, elección por cociente), voto del asistente por todos sus bienes, acta en PDF, reportes y papeleta virtual
 - [acceso](#acceso) (52): Control de acceso (plan 05): visitas con aviso al primer respondiente y escalamiento (2 min a todos los residentes, 5 min llamada), pre-autorizaciones con QR firmado, correspondencia con avisos cada 24 h y entrega con firma o foto, minuta, bitácora, credenciales, autorizaciones, biometría con consentimiento y la API de los puentes (`/api/v1/puentes`)
 - [proteccion_datos](#proteccion-datos) (13): Protección de datos personales (Ley 1581 de 2012): política de tratamiento versionada, autorizaciones por finalidad, consultas y reclamos del titular con plazos en días hábiles y prórroga, «mis datos»
 - [auditoria](#auditoria) (1): Consulta de la auditoría de la copropiedad (solo lectura; nunca trae datos personales)
@@ -400,6 +400,7 @@ Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y cons
 | POST | `/copropiedades/{copropiedad_id}/asambleas` | Crea una reunión en borrador con su configuración (poderes, mora, base de cómputo). | `asambleas.convocar` | `ReunionPeticion` | 201 `ReunionRespuesta` | 403, 422 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}` | Reunión con su orden del día y anexos. | `asambleas.ver` |  | 200 `DetalleReunionRespuesta` | 403 |
 | PATCH | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}` | Edita la reunión (la elección de la mora queda auditada). | `asambleas.convocar` | `EditarReunionPeticion` | 200 `ReunionRespuesta` | 403, 409, 422 |
+| PUT | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/enlace-video` | Define o cambia el enlace de la videollamada de una asamblea virtual o mixta, también ya convocada o en curso. No hay que reenviar nada: cada persona ve el vigente en su papeleta. | `asambleas.convocar` `asambleas.conducir` | `EnlaceVideoPeticion` | 200 `ReunionRespuesta` | 403, 409, 422 |
 | POST | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos` | Agrega un punto al orden del día (en borrador). | `asambleas.convocar` | `PuntoPeticion` | 201 `PuntoRespuesta` | 403, 409 |
 | PUT | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos/orden` | Reordena los puntos pendientes del orden del día (arrastrar y soltar), en borrador, ya convocada o durante la reunión. Devuelve el orden del día completo. | `asambleas.convocar` `asambleas.conducir` | `NuevoOrdenAsamblea` | 200 `[PuntoRespuesta]` | 403, 409, 422 |
 | PUT | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos/{punto_id}` | Edita un punto (en borrador). | `asambleas.convocar` | `PuntoPeticion` | 200 `PuntoRespuesta` | 403 |
@@ -450,11 +451,11 @@ Asambleas y votaciones (Ley 675, arts. 37–49): convocatoria con padrón y cons
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/reportes/votos/{pregunta_id}` | Votos de una pregunta (en reservadas, la opción solo con permiso y auditada). | `asambleas.ver` `asambleas.votos.ver_detalle` |  | 200 `[FilaVotoRespuesta]` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/reportes/canales` | Participación por canal y tiempos de cada pregunta. | `asambleas.ver` |  | 200 `[CanalesRespuesta]` | 403 |
 | GET | `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/reportes/costo-whatsapp` | Costo estimado de WhatsApp de la asamblea (para cobrarlo dentro de su valor). | `asambleas.convocar` |  | 200 `CostoRespuesta` | 403 |
-| GET | 🔓 `/copropiedades/{copropiedad_id}/papeleta` | Papeleta: reunión, asistente con sus bienes y preguntas abiertas. |  |  | 200 `PapeletaRespuesta` | 429 |
+| GET | 🔓 `/copropiedades/{copropiedad_id}/papeleta` | Papeleta: reunión, asistente con sus bienes y preguntas abiertas. `reunion.enlace_video` es `null` hasta que la persona registra su ingreso. |  |  | 200 `PapeletaRespuesta` | 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/ingreso` | Ingreso virtual (reuniones virtuales o mixtas): cuenta para el quórum desde ahora. |  |  | 200 `AsistenteRespuesta` | 409, 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/salida` | «Salir de la asamblea»: sus votos se conservan. |  |  | 200 `AsistenteRespuesta` | 409, 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/papeleta/votos` | Vota por **todos** sus bienes habilitados (canal web). Exige `Idempotency-Key`. | _Papeleta inválida o el asistente no está presente (`no_inscrito`) o módulo no contratado (`modulo_no_habilitado`)_ | `VotoPapeletaPeticion` | 201 `VotoRespuesta` | 403, 409, 429 |
-| GET | 🔓 `/copropiedades/{copropiedad_id}/recibo-convocatoria` | La convocatoria a la que corresponde el enlace del correo y si ya se confirmó. |  |  | 200 `ReciboConvocatoriaRespuesta` | 429 |
+| GET | 🔓 `/copropiedades/{copropiedad_id}/recibo-convocatoria` | La convocatoria del enlace personal, si ya se confirmó y los inmuebles por registrar. |  |  | 200 `ReciboConvocatoriaRespuesta` | 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/recibo-convocatoria` | Confirma que la persona recibió la convocatoria. Idempotente: conserva la primera fecha. |  |  | 200 `ReciboConvocatoriaRespuesta` | 429 |
 | GET | 🔓 `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/registro-publico` | La asamblea de la página pública de registro (toda asamblea con registro; no la consulta por escrito). |  |  | 200 `FichaRegistroRespuesta` | 429 |
 | POST | 🔓 `/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/autorregistro` | La persona se registra con el código de su inmueble. Queda **pendiente** hasta que la mesa lo valide y no recibe ningún mensaje antes. Tres fallos seguidos con el código de un inmueble lo bloquean 15 minutos. |  | `AutorregistroPeticion` | 201 `AutorregistroRespuesta` | 409, 422, 429 |

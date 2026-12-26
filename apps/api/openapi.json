@@ -29477,6 +29477,114 @@
         ]
       }
     },
+    "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/enlace-video": {
+      "put": {
+        "tags": [
+          "asambleas"
+        ],
+        "summary": "Define o cambia el enlace de la videollamada de una asamblea virtual o mixta, también ya\nconvocada o en curso. No hay que reenviar nada: cada persona ve el vigente en su papeleta.",
+        "operationId": "asambleas_definir_enlace_video",
+        "parameters": [
+          {
+            "name": "copropiedad_id",
+            "in": "path",
+            "description": "Copropiedad",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reunion_id",
+            "in": "path",
+            "description": "Reunión",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnlaceVideoPeticion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reunión con su enlace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReunionRespuesta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o token vencido (`no_autenticado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La copropiedad no existe o la cuenta no tiene roles en ella (`no_encontrado`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No tiene videollamada o ya terminó (`conflicto`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "El enlace no es una dirección `http(s)` (`validacion`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorRespuesta"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/copropiedades/{copropiedad_id}/asambleas/{reunion_id}/puntos": {
       "post": {
         "tags": [
@@ -30241,7 +30349,7 @@
             }
           },
           "422": {
-            "description": "Fecha pasada, orden del día o coeficientes (`validacion`)",
+            "description": "Fecha pasada, orden del día, enlace de la videollamada (virtual o mixta) o coeficientes (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34253,7 +34361,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "Papeleta: reunión, asistente con sus bienes y preguntas abiertas.",
+        "summary": "Papeleta: reunión, asistente con sus bienes y preguntas abiertas. `reunion.enlace_video` es\n`null` hasta que la persona registra su ingreso.",
         "operationId": "asambleas_ver_papeleta",
         "parameters": [
           {
@@ -34530,7 +34638,7 @@
         "tags": [
           "asambleas"
         ],
-        "summary": "La convocatoria a la que corresponde el enlace del correo y si ya se confirmó.",
+        "summary": "La convocatoria del enlace personal, si ya se confirmó y los inmuebles por registrar.",
         "operationId": "asambleas_ver_recibo_convocatoria",
         "parameters": [
           {
@@ -34546,7 +34654,7 @@
           {
             "name": "X-Recibo",
             "in": "header",
-            "description": "Token del enlace personal del correo",
+            "description": "Token del enlace personal (correo o WhatsApp)",
             "required": true,
             "schema": {
               "type": "string"
@@ -34606,7 +34714,7 @@
           {
             "name": "X-Recibo",
             "in": "header",
-            "description": "Token del enlace personal del correo",
+            "description": "Token del enlace personal (correo o WhatsApp)",
             "required": true,
             "schema": {
               "type": "string"
@@ -34771,7 +34879,7 @@
             }
           },
           "422": {
-            "description": "Inmueble o código no válidos (mismo mensaje para ambos) o faltan datos (`validacion`)",
+            "description": "Inmueble o código no válidos (mismo mensaje para ambos) o faltan datos, como la forma de asistir en una mixta (`validacion`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -63485,6 +63593,17 @@
               "string",
               "null"
             ]
+          },
+          "asistencia": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FormaAsistencia",
+                "description": "`salon` o `videollamada`. Obligatoria en una asamblea mixta; en las demás se ignora."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -63818,6 +63937,41 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "BienConvocatoriaRespuesta": {
+        "type": "object",
+        "description": "Inmueble de quien abre el enlace, con lo que necesita para registrarse sin escribir códigos.",
+        "required": [
+          "codigo_bien",
+          "codigo_registro",
+          "representado"
+        ],
+        "properties": {
+          "codigo_bien": {
+            "type": "string",
+            "example": "T1-1101"
+          },
+          "codigo_registro": {
+            "type": "string",
+            "description": "Código de registro vigente: se envía en `POST …/autorregistro` y `…/autorregistro/estado`.",
+            "example": "1025"
+          },
+          "registro": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstadoAutorregistro",
+                "description": "Estado de su registro adelantado; `null` si no hay."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "representado": {
+            "type": "boolean",
+            "description": "Ya lo representa un asistente (lo registró la mesa o se aprobó su registro)."
           }
         }
       },
@@ -71505,6 +71659,20 @@
           }
         }
       },
+      "EnlaceVideoPeticion": {
+        "type": "object",
+        "description": "Enlace de la videollamada.",
+        "required": [
+          "enlace_video"
+        ],
+        "properties": {
+          "enlace_video": {
+            "type": "string",
+            "description": "Dirección `http(s)` de Google Meet, Zoom, Teams u otro proveedor.",
+            "example": "https://meet.google.com/abc-defg-hij"
+          }
+        }
+      },
       "EntidadDeLaCuenta": {
         "type": "object",
         "description": "Entidad donde la cuenta puede trabajar: una propiedad horizontal, una empresa cliente o la\nplataforma.",
@@ -74658,13 +74826,6 @@
               "null"
             ]
           },
-          "enlace_video": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Enlace de la reunión virtual, si la hay."
-          },
           "acepta_registro": {
             "type": "boolean",
             "description": "Si todavía se puede enviar un registro (la asamblea está convocada o con registro abierto)."
@@ -74799,6 +74960,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "asistencia": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FormaAsistencia",
+                "description": "Cómo dijo que asistirá; la mesa decide al aprobar. `null` en registros antiguos."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "creado_en": {
@@ -75402,6 +75574,14 @@
             }
           }
         }
+      },
+      "FormaAsistencia": {
+        "type": "string",
+        "description": "Cómo asistirá quien adelanta su registro: `salon` o `videollamada`.",
+        "enum": [
+          "salon",
+          "videollamada"
+        ]
       },
       "FormaCopropiedad": {
         "type": "string",
@@ -88489,15 +88669,22 @@
       },
       "ReciboConvocatoriaRespuesta": {
         "type": "object",
-        "description": "Lo que ve la persona al abrir el enlace del correo.",
+        "description": "Lo que ve la persona al abrir su enlace personal.",
         "required": [
+          "reunion_id",
           "copropiedad",
           "titulo",
           "tipo",
           "modalidad",
-          "fecha_programada"
+          "fecha_programada",
+          "acepta_registro",
+          "bienes"
         ],
         "properties": {
+          "reunion_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "copropiedad": {
             "type": "string",
             "description": "Copropiedad que convoca."
@@ -88521,13 +88708,6 @@
               "null"
             ]
           },
-          "enlace_video": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Enlace de la reunión virtual, si la hay."
-          },
           "recibido_en": {
             "type": [
               "string",
@@ -88535,6 +88715,17 @@
             ],
             "format": "date-time",
             "description": "Cuándo confirmó que recibió la convocatoria; `null` si todavía no."
+          },
+          "acepta_registro": {
+            "type": "boolean",
+            "description": "Si todavía puede adelantar el registro."
+          },
+          "bienes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BienConvocatoriaRespuesta"
+            },
+            "description": "Los inmuebles que representa en el padrón (vacío en una consulta por escrito)."
           }
         }
       },
