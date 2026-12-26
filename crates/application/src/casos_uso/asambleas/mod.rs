@@ -33,6 +33,7 @@
 
 pub mod acta;
 pub mod autorregistro;
+mod correo;
 pub mod lineas;
 pub mod quorum;
 pub mod registro;
@@ -60,6 +61,8 @@ use crate::{
 
 pub(crate) const ACCION_CREAR: AccionAuditoria = AccionAuditoria::new("asambleas.reunion.crear");
 pub(crate) const ACCION_EDITAR: AccionAuditoria = AccionAuditoria::new("asambleas.reunion.editar");
+pub(crate) const ACCION_ENLACE_VIDEO: AccionAuditoria =
+    AccionAuditoria::new("asambleas.enlace_video.definir");
 pub(crate) const ACCION_TRANSICIONAR: AccionAuditoria =
     AccionAuditoria::new("asambleas.reunion.transicionar");
 pub(crate) const ACCION_RECIBO: AccionAuditoria =

@@ -1561,6 +1561,14 @@ async fn el_correo_de_la_convocatoria_trae_un_enlace_que_prueba_el_recibido(pool
     let (s, v) = recibo(&ph, Method::GET, &token).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["titulo"], "Ordinaria");
+    assert_eq!(v["reunion_id"], r.as_str());
+    assert_eq!(v["acepta_registro"], true);
+    assert_eq!(
+        v["bienes"].as_array().map(Vec::len),
+        Some(1),
+        "solo el suyo"
+    );
+    assert_eq!(v["bienes"][0]["registro"], Value::Null);
     assert_eq!(v["recibido_en"], Value::Null);
     let constancias = ok(
         &ph,
@@ -1678,7 +1686,8 @@ async fn codigo_de_bien(ph: &Ph, reunion: &str, bien: &str) -> String {
 fn solicitud_registro(codigo_bien: &str, codigo: &str, documento: &str) -> Value {
     json!({
         "codigo_bien": codigo_bien, "codigo": codigo, "nombre": "Ana Pérez",
-        "documento": documento, "telefono": "3001234567", "correo": "ana@correo.co"
+        "documento": documento, "telefono": "3001234567", "correo": "ana@correo.co",
+        "asistencia": "videollamada"
     })
 }
 
@@ -1709,6 +1718,10 @@ async fn el_remoto_se_registra_con_el_codigo_la_mesa_lo_valida_y_nada_sale_antes
     .await;
     assert_eq!(s, StatusCode::OK, "{ficha}");
     assert_eq!(ficha["modalidad"], "mixta");
+    assert!(
+        !ficha.to_string().contains("meet.example"),
+        "el enlace de la videollamada no es público"
+    );
     assert_eq!(ficha["acepta_registro"], true);
 
     // Con el código correcto queda pendiente; la respuesta no trae datos de nadie más.
@@ -1753,6 +1766,7 @@ async fn el_remoto_se_registra_con_el_codigo_la_mesa_lo_valida_y_nada_sale_antes
     let fila = &lista.as_array().expect("lista")[0];
     assert_eq!(fila["codigo_bien"], "B-0000");
     assert_eq!(fila["documento_coincide"], true);
+    assert_eq!(fila["asistencia"], "videollamada");
     assert!(
         fila["representante_documento"]
             .as_str()
@@ -1809,7 +1823,48 @@ async fn el_remoto_se_registra_con_el_codigo_la_mesa_lo_valida_y_nada_sale_antes
     .await;
     assert_eq!(s, StatusCode::OK, "{e}");
     assert_eq!(e["estado"], "aprobado");
-    assert!(e["token_papeleta"].is_string());
+    let token = e["token_papeleta"].as_str().expect("token").to_owned();
+
+    // La administración cambia el enlace con la asamblea en curso; la persona solo lo ve, y ya
+    // actualizado, cuando registra su ingreso.
+    let ruta = format!("/asambleas/{r}/enlace-video");
+    ok(
+        &ph,
+        Method::PUT,
+        &ruta,
+        Some(json!({ "enlace_video": "https://meet.example/nuevo" })),
+        StatusCode::OK,
+    )
+    .await;
+    let (s, _) = ph
+        .pedir(
+            Method::PUT,
+            &ruta,
+            Some(json!({ "enlace_video": "no es un enlace" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let papeleta = async |metodo: Method, ruta: &str| -> Value {
+        let req = Request::builder()
+            .method(metodo)
+            .uri(format!("{}/papeleta{ruta}", ph.base))
+            .header("x-papeleta", &token)
+            .body(Body::empty())
+            .expect("petición");
+        let res = ph.api.router.clone().oneshot(req).await.expect("respuesta");
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.expect("cuerpo");
+        serde_json::from_slice(&bytes).expect("json")
+    };
+    assert_eq!(
+        papeleta(Method::GET, "").await["reunion"]["enlace_video"],
+        Value::Null
+    );
+    papeleta(Method::POST, "/ingreso").await;
+    assert_eq!(
+        papeleta(Method::GET, "").await["reunion"]["enlace_video"],
+        "https://meet.example/nuevo"
+    );
 }
 
 #[sqlx::test(migrator = "MIGRACIONES")]

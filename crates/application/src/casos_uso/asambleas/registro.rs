@@ -1350,7 +1350,12 @@ where
 {
     let mut tx = abrir(unidad, reloj, ctx).await?;
     let asistente = asistente_por_token(&mut tx, token).await?;
-    let reunion = reunion_de(&mut tx, asistente.reunion_id).await?;
+    let mut reunion = reunion_de(&mut tx, asistente.reunion_id).await?;
+    if !asistente.presente {
+        // Se entrega al registrar el ingreso: así quien está en la videollamada cuenta para el
+        // quórum.
+        reunion.enlace_video = None;
+    }
     let mut preguntas_abiertas = Vec::new();
     for p in tx.preguntas(reunion.id).await? {
         if p.pregunta.estado == domain::EstadoPregunta::Abierta {

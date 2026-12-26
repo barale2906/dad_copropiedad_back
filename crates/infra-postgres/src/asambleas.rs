@@ -25,10 +25,10 @@ use domain::{
     BaseComputo, BienPrivadoId, CalidadRepresentacion, Canal, CargoEleccion, CodigoRotulo,
     Coeficiente, Conteo, Convocatoria, CuentaId, DominioError, EfectoMora, Escrutinio, EstadoActa,
     EstadoAutorregistro, EstadoCodigo, EstadoPoder, EstadoPregunta, EstadoPunto, EstadoReunion,
-    MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId, OpcionPregunta, PersonaId,
-    PoderId, Pregunta, PreguntaId, PresenciaId, PuntoOrdenId, QuorumReunion, ReglaMayoria,
-    ReunionId, TenantId, TipoDocumentoReunion, TipoPregunta, TipoReunion, TipoVoto, VideoReunionId,
-    VotoEmitido, VotosOpcion,
+    FormaAsistencia, MetodoRegistro, Modalidad, MomentoQuorum, MotivoSalida, OpcionId,
+    OpcionPregunta, PersonaId, PoderId, Pregunta, PreguntaId, PresenciaId, PuntoOrdenId,
+    QuorumReunion, ReglaMayoria, ReunionId, TenantId, TipoDocumentoReunion, TipoPregunta,
+    TipoReunion, TipoVoto, VideoReunionId, VotoEmitido, VotosOpcion,
 };
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use sqlx::PgPool;
@@ -1134,8 +1134,8 @@ impl RepositorioAsambleas for TransaccionPg {
     async fn insertar_autorregistro(&mut self, a: &AutorregistroNuevo) -> AppResult<()> {
         sqlx::query!(
             "INSERT INTO autorregistros_asamblea (id, tenant_id, reunion_id, bien_privado_id,
-                 nombre, documento, telefono, correo, creado_en)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 nombre, documento, telefono, correo, asistencia, creado_en)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             a.id.as_uuid(),
             self.ctx.tenant_id.as_uuid(),
             a.reunion_id.as_uuid(),
@@ -1144,6 +1144,7 @@ impl RepositorioAsambleas for TransaccionPg {
             a.documento,
             a.telefono,
             a.correo,
+            a.asistencia.as_str(),
             a.creado_en,
         )
         .execute(&mut *self.tx)
@@ -1164,7 +1165,7 @@ impl RepositorioAsambleas for TransaccionPg {
     ) -> AppResult<Option<Autorregistro>> {
         sqlx::query!(
             r#"SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,
-                      a.documento, a.telefono, a.correo, a.estado, a.creado_en, a.resuelto_en,
+                      a.documento, a.telefono, a.correo, a.asistencia, a.estado, a.creado_en, a.resuelto_en,
                       a.resuelto_por, a.motivo, a.asistente_id,
                       (a.notificado_en IS NOT NULL) AS "notificado!"
                FROM autorregistros_asamblea a
@@ -1185,6 +1186,11 @@ impl RepositorioAsambleas for TransaccionPg {
                 documento: f.documento,
                 telefono: f.telefono,
                 correo: f.correo,
+                asistencia: f
+                    .asistencia
+                    .as_deref()
+                    .map(FormaAsistencia::try_from)
+                    .transpose()?,
                 estado: EstadoAutorregistro::try_from(f.estado.as_str())?,
                 creado_en: f.creado_en,
                 resuelto_en: f.resuelto_en,
@@ -1223,7 +1229,7 @@ impl RepositorioAsambleas for TransaccionPg {
     async fn autorregistros(&mut self, reunion: ReunionId) -> AppResult<Vec<Autorregistro>> {
         sqlx::query!(
             r#"SELECT a.id, a.reunion_id, a.bien_privado_id, b.codigo AS codigo_bien, a.nombre,
-                      a.documento, a.telefono, a.correo, a.estado, a.creado_en, a.resuelto_en,
+                      a.documento, a.telefono, a.correo, a.asistencia, a.estado, a.creado_en, a.resuelto_en,
                       a.resuelto_por, a.motivo, a.asistente_id,
                       (a.notificado_en IS NOT NULL) AS "notificado!"
                FROM autorregistros_asamblea a
@@ -1246,6 +1252,11 @@ impl RepositorioAsambleas for TransaccionPg {
                 documento: f.documento,
                 telefono: f.telefono,
                 correo: f.correo,
+                asistencia: f
+                    .asistencia
+                    .as_deref()
+                    .map(FormaAsistencia::try_from)
+                    .transpose()?,
                 estado: EstadoAutorregistro::try_from(f.estado.as_str())?,
                 creado_en: f.creado_en,
                 resuelto_en: f.resuelto_en,
@@ -2481,11 +2492,11 @@ impl RepositorioAsambleas for TransaccionPg {
         sqlx::query!(
             r#"SELECT e.persona_id, p.nombre, e.canal, o.estado AS "estado?", o.enviado_en,
                       x.estado AS "acuse?",
-                      CASE WHEN e.canal = 'correo' THEN
-                          (SELECT min(c.confirmado_en) FROM recibos_convocatoria c
-                           WHERE c.tenant_id = e.tenant_id AND c.reunion_id = e.reunion_id
-                             AND c.persona_id = e.persona_id)
-                      END AS "recibido_en?",
+                      (SELECT min(c.confirmado_en)
+                       FROM recibos_convocatoria c
+                       JOIN outbox co ON co.id = c.outbox_id AND co.canal = e.canal
+                       WHERE c.tenant_id = e.tenant_id AND c.reunion_id = e.reunion_id
+                         AND c.persona_id = e.persona_id) AS "recibido_en?",
                       ARRAY(SELECT b.codigo
                             FROM padron_reunion pr
                             JOIN bienes_privados b

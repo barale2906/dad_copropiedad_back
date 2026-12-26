@@ -50,6 +50,7 @@ pub fn rutas() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(listar, crear))
         .routes(routes!(ver, editar))
+        .routes(routes!(definir_enlace_video))
         .routes(routes!(crear_punto))
         .routes(routes!(reordenar_puntos))
         .routes(routes!(editar_punto, eliminar_punto))
@@ -566,7 +567,7 @@ impl From<ResultadoConvocatoria> for ConvocatoriaRespuesta {
     responses(
         (status = OK, description = "Convocada", body = ConvocatoriaRespuesta),
         (status = CONFLICT, description = "No está en borrador (`conflicto_estado`)", body = ErrorRespuesta),
-        (status = UNPROCESSABLE_ENTITY, description = "Fecha pasada, orden del día o coeficientes (`validacion`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "Fecha pasada, orden del día, enlace de la videollamada (virtual o mixta) o coeficientes (`validacion`)", body = ErrorRespuesta),
         (status = FORBIDDEN, description = "Sin `asambleas.convocar` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
     )
 )]
@@ -583,6 +584,47 @@ pub async fn convocar(
         &en.ctx,
         ReunionId::from_uuid(id),
         p.opciones(state.url_web.as_deref()),
+    )
+    .await?;
+    Ok(Json(r.into()))
+}
+
+/// Enlace de la videollamada.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EnlaceVideoPeticion {
+    /// Dirección `http(s)` de Google Meet, Zoom, Teams u otro proveedor.
+    #[schema(example = "https://meet.google.com/abc-defg-hij")]
+    pub enlace_video: String,
+}
+
+/// Define o cambia el enlace de la videollamada de una asamblea virtual o mixta, también ya
+/// convocada o en curso. No hay que reenviar nada: cada persona ve el vigente en su papeleta.
+#[utoipa::path(
+    put,
+    path = "/asambleas/{reunion_id}/enlace-video",
+    tag = ETIQUETA_ASAMBLEAS,
+    security(("bearer" = [])),
+    params(("copropiedad_id" = Uuid, Path, description = "Copropiedad"), ("reunion_id" = Uuid, Path, description = "Reunión")),
+    request_body = EnlaceVideoPeticion,
+    responses(
+        (status = OK, description = "Reunión con su enlace", body = ReunionRespuesta),
+        (status = CONFLICT, description = "No tiene videollamada o ya terminó (`conflicto`)", body = ErrorRespuesta),
+        (status = UNPROCESSABLE_ENTITY, description = "El enlace no es una dirección `http(s)` (`validacion`)", body = ErrorRespuesta),
+        (status = FORBIDDEN, description = "Sin `asambleas.convocar` ni `asambleas.conducir` (`sin_permiso`) o módulo no contratado (`modulo_no_habilitado`)", body = ErrorRespuesta),
+    )
+)]
+pub async fn definir_enlace_video(
+    State(state): State<AppState>,
+    en: EnCopropiedad,
+    Path(ruta): Path<(Uuid, Uuid)>,
+    Json(p): Json<EnlaceVideoPeticion>,
+) -> ApiResult<Json<ReunionRespuesta>> {
+    let r = uc::definir_enlace_video(
+        &state.unidad,
+        &RelojSistema,
+        &en.ctx,
+        ReunionId::from_uuid(ruta.1),
+        &p.enlace_video,
     )
     .await?;
     Ok(Json(r.into()))

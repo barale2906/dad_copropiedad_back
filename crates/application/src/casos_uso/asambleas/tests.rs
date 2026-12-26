@@ -23,8 +23,9 @@ use super::{
     reuniones::{
         DatosPunto, DatosSegunda, EnvioConvocatoriaOpciones, NuevaReunion, abrir_registro,
         confirmar_recibo_convocatoria, constancias_convocatoria, convocar, convocar_segunda,
-        crear_reunion, eliminar_punto, guardar_punto, instalar, proponer_segunda,
-        reenviar_convocatoria, reordenar_puntos, ver_recibo_convocatoria, ver_reunion,
+        crear_reunion, definir_enlace_video, eliminar_punto, guardar_punto, instalar,
+        proponer_segunda, reenviar_convocatoria, reordenar_puntos, ver_recibo_convocatoria,
+        ver_reunion,
     },
     votaciones::{
         DefinicionPregunta, NuevaOpcion, SolicitudVoto, Votante, abrir_pregunta, aplicar_eleccion,
@@ -152,7 +153,8 @@ fn nueva(modalidad: Modalidad, config: ConfiguracionReunion) -> NuevaReunion {
         modalidad,
         fecha_programada: ahora() + Duration::days(20),
         lugar: Some("Salón comunal".into()),
-        enlace_video: None,
+        enlace_video: matches!(modalidad, Modalidad::Virtual | Modalidad::Mixta)
+            .then(|| "https://meet.example/abc".into()),
         plazo_respuesta: None,
         configuracion: config,
     }
@@ -1194,9 +1196,22 @@ async fn papeleta_virtual_ingresa_y_vota_por_web() {
         "el prerregistro no cuenta para el quórum"
     );
     let token = res.token_papeleta.expect("token");
+    let enlace = async || {
+        super::registro::ver_papeleta(&e.unidad, &reloj(), &e.ctx, &token)
+            .await
+            .expect("papeleta")
+            .reunion
+            .enlace_video
+    };
+    assert_eq!(
+        enlace().await,
+        None,
+        "la videollamada se entrega al ingresar"
+    );
     super::registro::ingresar_con_papeleta(&e.unidad, &reloj(), &e.ctx, &token)
         .await
         .expect("ingresa");
+    assert_eq!(enlace().await.as_deref(), Some("https://meet.example/abc"));
     let r = instalar(&e.unidad, &reloj(), &e.ctx, r.id)
         .await
         .expect("instala con 0.55");
@@ -2564,7 +2579,7 @@ async fn sin_direccion_web_el_correo_sale_sin_enlace_y_un_token_ajeno_se_rechaza
 // ---------------------------------------------------------------------------------------------
 
 mod autorregistro {
-    use domain::{EstadoAutorregistro, importacion::Documento};
+    use domain::{EstadoAutorregistro, FormaAsistencia, importacion::Documento};
 
     use super::*;
     use crate::{
@@ -2650,6 +2665,7 @@ mod autorregistro {
             // Uno por bien: un celular es de un solo asistente.
             telefono: Some(format!("30012345{}", 67 + bien)),
             correo: Some("ana@correo.co".into()),
+            asistencia: Some(FormaAsistencia::Videollamada),
         }
     }
 
@@ -2689,11 +2705,181 @@ mod autorregistro {
             .find(|t| t.contains("Inmueble T1-101"))
             .expect("el correo del primer dueño trae sus códigos");
         assert!(correo.contains(&format!("Inmueble T1-101: código {c0}")));
-        assert!(correo.contains(&format!(
-            "{WEB}/registro-asamblea/{}/{}",
-            e.ctx.tenant_id.as_uuid(),
-            r.id.as_uuid()
-        )));
+        assert!(correo.contains("Salón comunal o por videollamada"));
+        assert!(
+            !correo.contains("meet.example"),
+            "el enlace de la videollamada se entrega al registrar el ingreso"
+        );
+    }
+
+    #[tokio::test]
+    async fn el_correo_trae_un_solo_enlace_y_el_orden_del_dia() {
+        let e = entorno();
+        convocada(&e, Modalidad::Mixta).await;
+        let personal = format!("{WEB}/recibido/{}#t=", e.ctx.tenant_id.as_uuid());
+        let mut correos = 0;
+        for (_, ev) in e.unidad.outbox() {
+            let MensajeOutbox::Correo(c) = ev.mensaje else {
+                continue;
+            };
+            correos += 1;
+            let html = c.html.expect("lleva HTML");
+            for version in [&c.texto, &html] {
+                assert_eq!(version.matches("http").count(), 1, "{version}");
+                assert!(version.contains(&personal));
+                assert!(version.contains("Orden del día"));
+            }
+        }
+        assert!(correos > 0);
+    }
+
+    #[tokio::test]
+    async fn la_plantilla_de_whatsapp_lleva_el_enlace_personal() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let donde = e
+            .unidad
+            .outbox()
+            .into_iter()
+            .find_map(|(_, ev)| match ev.mensaje {
+                MensajeOutbox::WhatsApp(m) => match m.contenido {
+                    ContenidoSaliente::Plantilla {
+                        nombre, parametros, ..
+                    } if nombre == "convocatoria_asamblea" => {
+                        assert_eq!(parametros.len(), 4, "la plantilla aprobada tiene cuatro");
+                        parametros.last().cloned()
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("sale la plantilla");
+        assert!(donde.starts_with("Salón comunal o por videollamada."));
+        let token = token_del_correo(&donde);
+        confirmar_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, &token)
+            .await
+            .expect("confirma");
+        let recibidas: Vec<_> = constancias_convocatoria(&e.unidad, &reloj(), &e.ctx, r.id)
+            .await
+            .expect("constancias")
+            .into_iter()
+            .filter(|c| c.recibido_en.is_some())
+            .map(|c| c.canal)
+            .collect();
+        assert_eq!(
+            recibidas,
+            [crate::puertos::asambleas::CanalConvocatoria::Whatsapp],
+            "confirmar desde WhatsApp no marca el correo"
+        );
+    }
+
+    #[tokio::test]
+    async fn la_pagina_personal_trae_los_inmuebles_para_registrarse_sin_escribir_codigos() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let correo = correos(&e)
+            .into_iter()
+            .find(|t| t.contains("Inmueble T1-101"))
+            .expect("correo");
+        let token = token_del_correo(&correo);
+        let ver = async || {
+            ver_recibo_convocatoria(&e.unidad, &reloj(), &e.ctx, &token)
+                .await
+                .expect("ve")
+        };
+
+        let antes = ver().await;
+        assert!(antes.acepta_registro);
+        let bien = &antes.bienes[0];
+        assert_eq!(bien.codigo_bien, "T1-101");
+        assert_eq!(bien.codigo_registro, codigo_de(&e, &r, 0));
+        assert_eq!((bien.registro, bien.representado), (None, false));
+        assert!(
+            antes.bienes.iter().all(|b| correo.contains(&b.codigo_bien)),
+            "solo los suyos"
+        );
+
+        let codigo = bien.codigo_registro.clone();
+        autorregistrar(
+            &e.unidad,
+            &reloj(),
+            &e.ctx,
+            solicitud(&r, 0, &codigo, "101000000"),
+        )
+        .await
+        .expect("se registra");
+        assert_eq!(
+            ver().await.bienes[0].registro,
+            Some(EstadoAutorregistro::Pendiente)
+        );
+    }
+
+    #[tokio::test]
+    async fn en_una_mixta_hay_que_decir_como_se_asiste() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Mixta).await;
+        let mut s = solicitud(&r, 0, &codigo_de(&e, &r, 0), "101000000");
+        s.asistencia = None;
+        let err = autorregistrar(&e.unidad, &reloj(), &e.ctx, s.clone()).await;
+        assert!(matches!(err, Err(AppError::Dominio(_))), "{err:?}");
+        s.asistencia = Some(FormaAsistencia::Salon);
+        let a = autorregistrar(&e.unidad, &reloj(), &e.ctx, s)
+            .await
+            .expect("registra");
+        assert_eq!(a.asistencia, Some(FormaAsistencia::Salon));
+    }
+
+    #[tokio::test]
+    async fn sin_enlace_de_videollamada_no_se_convoca_y_despues_se_puede_cambiar() {
+        let e = entorno();
+        for modalidad in [Modalidad::Virtual, Modalidad::Mixta] {
+            let mut n = nueva(modalidad, ConfiguracionReunion::default());
+            n.enlace_video = None;
+            let r = crear_reunion(&e.unidad, &reloj(), &e.ctx, n)
+                .await
+                .expect("en borrador puede faltar");
+            let convoca = async || {
+                convocar(
+                    &e.unidad,
+                    &reloj(),
+                    &e.ctx,
+                    r.id,
+                    EnvioConvocatoriaOpciones::default(),
+                )
+                .await
+            };
+            let err = convoca().await;
+            assert!(matches!(err, Err(AppError::Validacion(_))), "{err:?}");
+            let definir = async |url: &str| {
+                definir_enlace_video(&e.unidad, &reloj(), &e.ctx, r.id, url).await
+            };
+            assert!(matches!(
+                definir("javascript:alert(1)").await,
+                Err(AppError::Dominio(_))
+            ));
+            definir("https://meet.example/uno").await.expect("define");
+            convoca().await.expect("convoca");
+            let cambiada = definir("https://meet.example/dos")
+                .await
+                .expect("ya convocada también");
+            assert_eq!(
+                cambiada.enlace_video.as_deref(),
+                Some("https://meet.example/dos")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn una_presencial_no_tiene_videollamada_y_cambiarla_exige_permiso() {
+        let e = entorno();
+        let r = convocada(&e, Modalidad::Presencial).await;
+        let url = "https://meet.example/abc";
+        let err = definir_enlace_video(&e.unidad, &reloj(), &e.ctx, r.id, url).await;
+        assert!(matches!(err, Err(AppError::Conflicto(_))), "{err:?}");
+        let mut ctx = e.ctx.clone();
+        ctx.permisos = ConjuntoPermisos::default();
+        let err = definir_enlace_video(&e.unidad, &reloj(), &ctx, r.id, url).await;
+        assert!(matches!(err, Err(AppError::SinPermiso(_))), "{err:?}");
     }
 
     #[tokio::test]
@@ -2706,9 +2892,9 @@ mod autorregistro {
             .find(|t| t.contains("Inmueble T1-101"))
             .expect("el correo del primer dueño trae sus códigos");
         assert!(correo.contains(&format!("Inmueble T1-101: código {c0}")));
-        assert!(correo.contains("preséntese en la mesa de registro"));
+        assert!(correo.contains("adelante su registro"));
         assert!(
-            !correo.contains("de forma virtual"),
+            !correo.contains("videollamada"),
             "no le dice que asista virtualmente"
         );
     }

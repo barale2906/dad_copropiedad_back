@@ -161,7 +161,7 @@ pub use publicidad::{
 };
 pub use quorum::{Convocatoria, Quorum, QuorumReunion};
 pub use registro_asamblea::{
-    AutorizacionRegistro, EstadoAutorregistro, EstadoCodigo, ResultadoIntento,
+    AutorizacionRegistro, EstadoAutorregistro, EstadoCodigo, FormaAsistencia, ResultadoIntento,
 };
 pub use reserva::{
     CanalReserva, CategoriaBienComun, CobroPor, CobroReserva, ConceptoCargo, DestinoCobro,

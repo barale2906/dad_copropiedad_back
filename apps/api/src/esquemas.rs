@@ -227,6 +227,8 @@ esquema_enum! {
         "Estado del pago del valor de la reserva. Hoy se registra a mano; el pago en línea llegará con una pasarela (decisión pendiente) o con el módulo de contabilidad.";
     EstadoAutorregistro = domain::registro_asamblea::EstadoAutorregistro,
         "Estado del autorregistro de un asistente remoto: `pendiente` (la mesa aún no lo valida), `aprobado` o `rechazado`.";
+    FormaAsistencia = domain::registro_asamblea::FormaAsistencia,
+        "Cómo asistirá quien adelanta su registro: `salon` o `videollamada`.";
     EstadoPoder = domain::asistente::EstadoPoder,
         "Estado de un poder.";
     EstadoPregunta = domain::pregunta::EstadoPregunta,
